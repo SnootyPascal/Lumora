@@ -1,5 +1,6 @@
 -- The link between Lightroom and the Lumora app: a shared folder.
---   bridge/state.json   written here every ~2s: catalog path + selection
+--   bridge/heartbeat.json  written here every ~2s
+--   bridge/state.json      catalog path + selection
 --   bridge/jobs/*.lua   written by Lumora: edits to apply
 --   bridge/done/*.json  written here once a job is applied
 
@@ -29,23 +30,27 @@ local function jsonString(s)
 end
 
 local function writeFile(path, text)
-  local tmp = path .. '.tmp'
+  local tmp = LrFileUtils.chooseUniqueFileName(path .. '.tmp')
   local f = io.open(tmp, 'w')
   if not f then return false end
   local written = f:write(text)
   local closed = f:close()
   if not written or not closed then
-    os.remove(tmp)
+    LrFileUtils.delete(tmp)
     return false
   end
-  -- On macOS POSIX rename replaces an existing file atomically.
-  if os.rename(tmp, path) then return true end
-  -- Windows does not permit os.rename to replace an existing file.
-  if WIN_ENV and LrFileUtils.exists(path) then
-    LrFileUtils.delete(path)
-    return LrFileUtils.move(tmp, path)
+  -- Lightroom's move cannot overwrite a file. Keep the last complete
+  -- snapshot readable while publishing its replacement.
+  local previous = path .. '.previous'
+  if LrFileUtils.exists(path) then
+    if LrFileUtils.exists(previous) then LrFileUtils.delete(previous) end
+    if not LrFileUtils.move(path, previous) then
+      LrFileUtils.delete(tmp)
+      return false
+    end
   end
-  os.remove(tmp)
+  if LrFileUtils.move(tmp, path) then return true end
+  LrFileUtils.delete(tmp)
   return false
 end
 
@@ -439,6 +444,7 @@ local function applyJob(cfg, jobPath)
   end
   if canceled then notes[#notes + 1] = 'Canceled in Lightroom after ' .. applied .. ' photos.' end
   LrFileUtils.delete(progressPath)
+  LrFileUtils.delete(progressPath .. '.previous')
 
   if skipped > 0 then notes[#notes + 1] = skipped .. ' photos were already edited or are missing from this catalog.' end
   return { applied = applied, skipped = skipped, failed = failed, canceled = canceled, appliedPaths = appliedPaths, message = table.concat(notes, ' ') }
@@ -517,7 +523,9 @@ function Bridge.watch()
     end
     local function current()
       local active = LrFileUtils.readFile(tokenPath)
-      return active == nil or active == token
+        or LrFileUtils.readFile(tokenPath .. '.previous')
+        or LrFileUtils.readFile(tokenPath)
+      return active == token
     end
     -- The heartbeat gets its own task: a long job (mask detection on hundreds
     -- of photos) blocks the job loop, and Lumora must still see Lightroom

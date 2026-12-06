@@ -11,7 +11,7 @@
 
 ### Lightroom
 
-- Splitst heartbeat, fotoselectie en jobverwerking en schrijft statusbestanden op macOS met atomaire vervanging.
+- Splitst heartbeat, fotoselectie en jobverwerking. De plug-in vervangt bestanden via de Lightroom SDK en houdt tijdens de vervanging de vorige volledige status beschikbaar.
 - Koppelt een eindstatus aan de ontvangstbevestiging uit Lightroom, inclusief de paden van bevestigde bewerkingen, overgeslagen en mislukte foto's.
 - Voert ontwikkelbewerkingen uit in batches van 25. Bij verlopen schrijftoegang probeert de plug-in het één keer opnieuw. De foto krijgt het Lumora-trefwoord na toepassing van de instellingen.
 - Controleert de Lumora-snapshot en het Lumora-trefwoord om dubbele Lumora-bewerkingen te beperken.

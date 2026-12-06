@@ -39,7 +39,7 @@ Retoucan-modellen staan normaal in `~/Library/Application Support/com.joemalott.
 | Stijlmodel | Voorspelt ontwikkelinstellingen met ridge-regressie en k dichtstbijzijnde buren |
 | Lightroom-plug-in | Past batches via Lightroom toe en schrijft voortgang en taakbevestigingen naar de lokale wachtrij |
 
-De plug-in vernieuwt zijn heartbeat elke twee seconden. Fotoselectie en jobs hebben hun eigen loops. Een recente heartbeat kan dus geldig blijven als de fotoselectie vertraagd is. Op macOS wordt een statusbestand in één hernoeming vervangen. Een taak telt pas als bevestigd wanneer Lightroom een eindbericht heeft opgeslagen.
+De plug-in vernieuwt zijn heartbeat elke twee seconden. Fotoselectie en jobs hebben hun eigen loops. Een recente heartbeat kan dus geldig blijven als de fotoselectie vertraagd is. Tijdens het vervangen van een statusbestand blijft de vorige volledige versie beschikbaar. Een taak telt pas als bevestigd wanneer Lightroom een eindbericht heeft opgeslagen.
 
 Voor lokale diagnose is er `lumora doctor`. De uitkomst kan lokale paden en een deel van het plug-inlogboek bevatten. Wachtrijbestanden blijven lokaal beschikbaar. Voor afgebroken actieve taken ontbreekt automatisch doorgaan na een herstart. Controleer in Lightroom welke foto's het Lumora-trefwoord hebben voordat je een volgende taak start.
 

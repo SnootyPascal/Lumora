@@ -434,7 +434,7 @@ fn read_job_status(bridge: &Path, id: &str) -> JobStatus {
     let waiting = jobs.join(format!("{id}.lua")).exists();
     let running = jobs.join(format!("{id}.running")).exists();
     let done = bridge.join("done").join(format!("{id}.json"));
-    if let Some(v) = std::fs::read(&done).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+    if let Some(v) = status_json(&done) {
         return JobStatus {
             id: id.into(),
             state: if v.get("error").and_then(Value::as_bool) == Some(true) { "failed" }
@@ -448,9 +448,7 @@ fn read_job_status(bridge: &Path, id: &str) -> JobStatus {
             ..Default::default()
         };
     }
-    let progress = std::fs::read(bridge.join("progress").join(format!("{id}.json")))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let progress = status_json(&bridge.join("progress").join(format!("{id}.json")));
     let num = |k: &str| progress.as_ref().and_then(|p| p.get(k)).and_then(Value::as_u64).map(|n| n as usize);
     JobStatus {
         id: id.into(),
@@ -521,7 +519,12 @@ const HEARTBEAT_TIMEOUT: u64 = 45;
 const SELECTION_TIMEOUT: u64 = 30;
 
 fn status_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    let read = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).ok()?).ok();
+    read(path).or_else(|| {
+        let mut previous = path.as_os_str().to_os_string();
+        previous.push(".previous");
+        read(Path::new(&previous)).or_else(|| read(path))
+    })
 }
 
 fn seconds_since(value: Option<&Value>, now: u64) -> Option<u64> {
@@ -769,6 +772,21 @@ mod tests {
         assert_eq!(recent.selected, ["test.nef"]);
         assert!(stale_selection.connected && stale_selection.selected.is_empty());
         assert!(!stale_heartbeat.connected);
+    }
+
+    #[test]
+    fn status_reads_the_last_complete_file_during_replacement() {
+        let folder = std::env::temp_dir().join(format!("lumora-test-{}", new_job_id().unwrap()));
+        std::fs::create_dir(&folder).unwrap();
+        let heartbeat = folder.join("heartbeat.json");
+        std::fs::write(folder.join("heartbeat.json.previous"), br#"{"time":100}"#).unwrap();
+        let previous = read_lightroom_state(&folder, true, 105);
+        std::fs::write(heartbeat, br#"{"time":104}"#).unwrap();
+        let current = read_lightroom_state(&folder, true, 105);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(previous.connected);
+        assert_eq!(previous.seconds_ago, Some(5));
+        assert_eq!(current.seconds_ago, Some(1));
     }
 
     #[test]
