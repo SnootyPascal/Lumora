@@ -50,6 +50,19 @@ pub struct LookChoice {
     pub amount: f64,
 }
 
+impl LookChoice {
+    pub(crate) fn read_preset(&mut self) -> Result<presets::PresetInfo> {
+        let preset = presets::read(&self.path).context("could not read the selected look")?;
+        if presets::is_legacy_group(&preset.group) {
+            bail!("Choose a look from the Lumora collection to continue.");
+        }
+        if !preset.name.trim().is_empty() {
+            self.name = preset.name.trim().to_owned();
+        }
+        Ok(preset)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub style: Option<String>,
@@ -64,7 +77,23 @@ impl Default for Config {
 }
 
 pub fn load_config() -> Config {
-    std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut config: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if let Some(look) = &mut config.look {
+        let folder = look.path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).unwrap_or("");
+        if presets::is_legacy_group(folder) {
+            config.look = lumora_look_replacement(look);
+        }
+    }
+    config
+}
+
+fn lumora_look_replacement(previous: &LookChoice) -> Option<LookChoice> {
+    let path = presets::settings_dir()?.join("Lumora Looks").join(previous.path.file_name()?);
+    let preset = presets::read(&path).ok()?;
+    if preset.group != "Lumora Looks" {
+        return None;
+    }
+    Some(LookChoice { uuid: preset.uuid, name: preset.name.trim().to_owned(), path, amount: previous.amount })
 }
 
 pub fn save_config(c: &Config) -> Result<()> {
@@ -259,7 +288,7 @@ pub struct LookSummary {
 pub fn list_looks() -> Vec<LookSummary> {
     presets::list()
         .into_iter()
-        .filter(|p| p.group != "Lumora")
+        .filter(|p| p.group != "Lumora" && !presets::is_legacy_group(&p.group))
         .map(|p| LookSummary {
             builtin: p.path.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "Lumora Looks"),
             uuid: p.uuid,
@@ -295,6 +324,8 @@ pub struct EditOptions {
     /// (used for the test batch).
     #[serde(default)]
     pub collection: Option<String>,
+    #[serde(default)]
+    pub replace_existing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -311,7 +342,7 @@ pub struct Resolved {
     pub model: style::StyleModel,
     pub style_id: String,
     pub look: Option<LookChoice>,
-    pub look_params: Option<Map<String, Value>>,
+    pub look_preset: Option<presets::PresetInfo>,
     pub retouch: Vec<String>,
 }
 
@@ -324,16 +355,13 @@ pub fn resolve(opts: &EditOptions) -> Result<Resolved> {
         .or_else(|| list_styles().first().map(|s| s.id.clone()))
         .ok_or_else(|| anyhow!("No style yet. Train one from an edited Lightroom catalog first."))?;
     let model = load_style(&style_id)?;
-    let look = match &opts.look {
+    let mut look = match &opts.look {
         Some(l) => l.clone(),
         None => cfg.look.clone(),
     };
-    let look_params = match &look {
-        Some(l) => Some(look_params(&l.path).with_context(|| format!("reading look {}", l.name))?),
-        None => None,
-    };
+    let look_preset = look.as_mut().map(LookChoice::read_preset).transpose()?;
     let retouch = opts.retouch.clone().unwrap_or(cfg.retouch.clone());
-    Ok(Resolved { model, style_id, look, look_params, retouch })
+    Ok(Resolved { model, style_id, look, look_preset, retouch })
 }
 
 pub fn predict(paths: &[PathBuf], r: &Resolved) -> Vec<PhotoEdit> {
@@ -341,11 +369,16 @@ pub fn predict(paths: &[PathBuf], r: &Resolved) -> Vec<PhotoEdit> {
         .par_iter()
         .map(|p| match raw::load(p, 256) {
             Ok(l) => {
-                let correction = r.model.predict(&features::extract(&l.image, &l.info));
-                let settings = match (&r.look, &r.look_params) {
-                    (Some(look), Some(params)) => presets::blend(&correction, params, look.amount),
+                let photo_features = features::extract(&l.image, &l.info);
+                let mut correction = r.model.predict(&photo_features);
+                let mut settings = match (&r.look, &r.look_preset) {
+                    (Some(look), Some(preset)) => presets::blend(&correction, &preset.params, look.amount),
                     _ => correction.clone(),
                 };
+                if let Some(exposure) = features::ExposureAdjustment::from_features(&photo_features) {
+                    exposure.apply(&mut correction);
+                    exposure.apply(&mut settings);
+                }
                 PhotoEdit { path: p.clone(), settings, correction, error: None }
             }
             Err(e) => {
@@ -377,24 +410,31 @@ pub struct JobStatus {
 
 /// Queue edits for Lightroom. The plugin's watcher applies them within a
 /// second or two while Lightroom is open; otherwise they wait.
-pub fn queue_job(edits: &[PhotoEdit], r: &Resolved, collection: Option<&str>) -> Result<JobStatus> {
+fn queue_job(edits: &[PhotoEdit], r: &Resolved, opts: &EditOptions) -> Result<JobStatus> {
     let id = new_job_id()?;
     let mut lua = String::from("return {\n  version = 1,\n");
     lua += &format!("  id = {},\n", lua_str(&id));
     let rejected = edits.iter().filter(|e| e.error.is_some()).count();
     lua += &format!("  rejected = {rejected},\n");
-    if let Some(catalog) = lightroom_state().catalog {
+    let lightroom = lightroom_state();
+    if opts.replace_existing && !lightroom.can_replace_edits {
+        bail!("Update the Lumora plug-in and restart Lightroom Classic before replacing edits.");
+    }
+    if let Some(catalog) = lightroom.catalog {
         lua += &format!("  catalog = {},\n", lua_str(&catalog));
     }
-    if let Some(look) = &r.look {
+    lua += &format!("  legacy_keyword = {},\n", lua_str(crate::LEGACY_APP_NAME));
+    if opts.replace_existing {
+        lua += &format!("  replace_defaults = {},\n", lua_table(&presets::replacement_defaults()));
+    }
+    if let (Some(look), Some(preset)) = (&r.look, &r.look_preset) {
         // Lightroom assigns presets its own UUIDs, so the plugin also needs
         // the group and name to find them.
-        let group = presets::read(&look.path).map(|p| p.group).unwrap_or_default();
         lua += &format!(
             "  look = {{ uuid = {}, name = {}, group = {}, amount = {} }},\n",
             lua_str(&look.uuid),
             lua_str(&look.name),
-            lua_str(&group),
+            lua_str(&preset.group),
             look.amount
         );
     }
@@ -413,7 +453,7 @@ pub fn queue_job(edits: &[PhotoEdit], r: &Resolved, collection: Option<&str>) ->
         lua += &format!("    {{ path = {}, settings = {} }},\n", lua_str(&e.path.to_string_lossy()), lua_table(&e.settings));
     }
     lua += "  },\n";
-    if let Some(c) = collection {
+    if let Some(c) = opts.collection.as_deref() {
         lua += &format!("  collection = {},\n", lua_str(c));
     }
     lua += "}\n";
@@ -467,7 +507,7 @@ pub fn edit(paths: &[PathBuf], opts: &EditOptions) -> Result<(JobStatus, Vec<Pho
     if edits.iter().all(|e| e.error.is_some()) {
         bail!("Couldn't read any of those photos: {}", edits.first().and_then(|e| e.error.clone()).unwrap_or_default());
     }
-    Ok((queue_job(&edits, &r, opts.collection.as_deref())?, edits))
+    Ok((queue_job(&edits, &r, opts)?, edits))
 }
 
 /// Queue an action for these photos: "undo" (back to the Before Lumora
@@ -513,6 +553,8 @@ pub struct LightroomState {
     pub selected: Vec<String>,
     pub seconds_ago: Option<u64>,
     pub plugin_installed: bool,
+    #[serde(default)]
+    pub can_replace_edits: bool,
 }
 
 const HEARTBEAT_TIMEOUT: u64 = 45;
@@ -548,6 +590,7 @@ fn read_lightroom_state(bridge: &Path, installed: bool, now: u64) -> LightroomSt
             .unwrap_or_default(),
         seconds_ago: ago,
         plugin_installed: installed,
+        can_replace_edits: connected && heartbeat.as_ref().and_then(|v| v.get("can_replace_edits")?.as_bool()) == Some(true),
     }
 }
 
@@ -759,6 +802,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_look_uses_the_decoded_xmp_name_for_lightroom() {
+        let mut look = LookChoice {
+            uuid: "922E74E53B74E38BE1A1FDEC7EA08322".into(),
+            name: "Teal &amp; Amber".into(),
+            path: Path::new(env!("CARGO_MANIFEST_DIR")).join("../looks/teal-and-amber.xmp"),
+            amount: 0.75,
+        };
+        let preset = look.read_preset().unwrap();
+        assert_eq!(preset.group, "Lumora Looks");
+        assert_eq!(preset.uuid, look.uuid);
+        assert_eq!(preset.name, "Teal & Amber");
+        assert_eq!(look.name, "Teal & Amber");
+        assert_eq!(look.amount, 0.75);
+    }
+
+    #[test]
+    fn legacy_builtin_groups_are_hidden_without_hiding_user_groups() {
+        assert!(presets::is_legacy_group(crate::LEGACY_APP_NAME));
+        assert!(presets::is_legacy_group(&format!(" {} looks ", crate::LEGACY_APP_NAME)));
+        assert!(!presets::is_legacy_group("Lumora Looks"));
+        assert!(!presets::is_legacy_group("My imported looks"));
+    }
+
+    #[test]
     fn heartbeat_and_selection_expire_independently() {
         let folder = std::env::temp_dir().join(format!("lumora-test-{}", new_job_id().unwrap()));
         std::fs::create_dir(&folder).unwrap();
@@ -772,6 +839,19 @@ mod tests {
         assert_eq!(recent.selected, ["test.nef"]);
         assert!(stale_selection.connected && stale_selection.selected.is_empty());
         assert!(!stale_heartbeat.connected);
+    }
+
+    #[test]
+    fn replacing_edits_requires_a_current_compatible_heartbeat() {
+        let folder = std::env::temp_dir().join(format!("lumora-test-{}", new_job_id().unwrap()));
+        std::fs::create_dir(&folder).unwrap();
+        let heartbeat = folder.join("heartbeat.json");
+        std::fs::write(&heartbeat, br#"{"time":100}"#).unwrap();
+        assert!(!read_lightroom_state(&folder, true, 105).can_replace_edits);
+        std::fs::write(&heartbeat, br#"{"time":100,"can_replace_edits":true}"#).unwrap();
+        assert!(read_lightroom_state(&folder, true, 105).can_replace_edits);
+        assert!(!read_lightroom_state(&folder, true, 145).can_replace_edits);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -4,7 +4,6 @@ return {
   LrSdkMinimumVersion = 10.0,
   LrToolkitIdentifier = 'studio.lumora.photo',
   LrPluginName = 'Lumora',
-  LrPluginInfoUrl = 'https://github.com/joemalott/retoucan',
   LrInitPlugin = 'Init.lua',
   -- Start the bridge when Lightroom launches, not on first menu use;
   -- Lumora needs the heartbeat to know Lightroom is open.

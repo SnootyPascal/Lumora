@@ -23,25 +23,20 @@
 
 <div class="page">
 	<header>
-		<h2>Retouch</h2>
-		<p class="muted">
-			Lightroom finds faces, teeth, eyes, skies and subjects with its own AI masks. Lumora adds the masks; you can tweak
-			or delete any of them in Lightroom's Masking panel.
-		</p>
+		<h2>Selective masks</h2>
+		<p class="muted">Choose which masks Lightroom should create when it edits your photos.</p>
 	</header>
 	<div class="grid">
 		{#each OPTIONS as o}
 			{@const on = config.retouch.includes(o.id)}
 			{@const learned = style?.retouch_learned.includes(o.id)}
-			<button class="card opt" class:on onclick={() => toggle(o.id)}>
-				<div class="top">
-					<h3>{o.label}</h3>
-					<span class="switch" class:on></span>
-				</div>
-				<p class="muted">{o.text}</p>
-				{#if learned}
-					<span class="pill learned">Uses the amounts from “{style.name}”</span>
-				{/if}
+			<button class="opt" aria-pressed={on} onclick={() => toggle(o.id)}>
+				<span class="description">
+					<strong>{o.label}</strong>
+					<span class="muted">{o.text}</span>
+					{#if learned}<span class="learned">From {style.name}</span>{/if}
+				</span>
+				<span class="switch" class:on aria-hidden="true"></span>
 			</button>
 		{/each}
 	</div>
@@ -51,70 +46,16 @@
 </div>
 
 <style>
-	.page {
-		padding: 28px 32px;
-		display: flex;
-		flex-direction: column;
-		gap: 20px;
-	}
-	header h2 {
-		font-size: 26px;
-		margin-bottom: 4px;
-	}
-	header p {
-		max-width: 680px;
-	}
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-		gap: 14px;
-	}
-	.opt {
-		text-align: left;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		transition: border-color 0.15s;
-	}
-	.opt.on {
-		border-color: var(--beak);
-	}
-	.top {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-	}
-	.switch {
-		width: 38px;
-		height: 22px;
-		border-radius: 99px;
-		background: var(--line);
-		position: relative;
-		transition: background 0.15s;
-		flex: none;
-	}
-	.switch::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 16px;
-		height: 16px;
-		border-radius: 50%;
-		background: #fff;
-		transition: transform 0.15s;
-	}
-	.switch.on {
-		background: var(--beak);
-	}
-	.switch.on::after {
-		transform: translateX(16px);
-	}
-	.learned {
-		align-self: flex-start;
-		color: var(--beak-2);
-	}
-	.small {
-		font-size: 13px;
-	}
+	.page { padding: 28px var(--gutter); max-width: 1040px; margin: auto; }
+	header h2 { font-size: clamp(32px, 5vw, 52px); }
+	.grid { margin: 20px 0 12px; border-block: 1px solid var(--line); }
+	.opt { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; padding: 13px 10px; text-align: left; }
+	.opt + .opt { border-top: 1px solid var(--line); }
+	.opt:hover { background: var(--panel); }
+	.description { display: grid; gap: 3px; }
+	.learned { font-size: 12px; color: var(--accent); }
+	.switch { width: 34px; height: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); flex: none; position: relative; }
+	.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform 0.15s; }
+	.switch.on { border-color: var(--accent); background: var(--accent); }
+	.switch.on::after { transform: translateX(14px); background: var(--on-accent); }
 </style>

@@ -3,10 +3,59 @@
 //! camera settings it was shot with. Computed from a small (~256px) preview.
 
 use image::RgbImage;
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::raw::ShotInfo;
 
 pub const LEN: usize = 46;
+
+const LUM_P50: usize = 3;
+const LUM_P75: usize = 4;
+const LUM_P95: usize = 5;
+const CLIP_HI: usize = 9;
+const EXPOSURE: &str = "Exposure2012";
+
+/// A photo-specific exposure limit, applied after blending the style and look.
+#[derive(Clone, Copy, Serialize)]
+pub struct ExposureAdjustment {
+    minimum_ev: f64,
+    maximum_ev: f64,
+    strength: f64,
+}
+
+impl ExposureAdjustment {
+    pub fn from_features(features: &[f32; LEN]) -> Option<Self> {
+        let ramp = |value: f32, start: f32, end: f32| ((value - start) / (end - start)).clamp(0.0, 1.0);
+        let median = features[LUM_P50];
+        let upper_quartile = features[LUM_P75];
+        let highlights = features[LUM_P95];
+        let clipped = features[CLIP_HI];
+
+        // A dark foreground alone is insufficient. Lift only when the rest
+        // of the frame also has headroom, and leave an empty black frame alone.
+        let lift = (1.0 - ramp(median, 0.20, 0.34))
+            .min(1.0 - ramp(upper_quartile, 0.34, 0.53))
+            .min(1.0 - ramp(highlights, 0.60, 0.83))
+            .min(1.0 - ramp(clipped, 0.01, 0.06))
+            .min(ramp(highlights, 0.02, 0.10));
+        if lift > 0.0 {
+            return Some(Self { minimum_ev: 0.65, maximum_ev: 5.0, strength: f64::from(lift) });
+        }
+
+        // Small specular highlights alone should not darken the entire photo.
+        let protect = ramp(median, 0.53, 0.73)
+            * ramp(highlights, 0.80, 0.97).max(ramp(clipped, 0.01, 0.10));
+        (protect > 0.0).then_some(Self { minimum_ev: -5.0, maximum_ev: -0.25, strength: f64::from(protect) })
+    }
+
+    pub fn apply(self, settings: &mut Map<String, Value>) {
+        let exposure = settings.get(EXPOSURE).and_then(Value::as_f64).unwrap_or(0.0).clamp(-5.0, 5.0);
+        let limit = exposure.clamp(self.minimum_ev, self.maximum_ev);
+        let adjusted = exposure + self.strength * (limit - exposure);
+        settings.insert(EXPOSURE.into(), Value::from((adjusted * 100.0).round() / 100.0));
+    }
+}
 
 pub const NAMES: [&str; LEN] = [
     "lum_p01", "lum_p05", "lum_p25", "lum_p50", "lum_p75", "lum_p95", "lum_p99", "lum_mean", "lum_std",
@@ -168,6 +217,44 @@ pub fn extract(img: &RgbImage, info: &ShotInfo) -> [f32; LEN] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn toned_photo(dark: u8, light: u8, light_columns: u32) -> [f32; LEN] {
+        let photo = RgbImage::from_fn(100, 8, |x, _| {
+            let level = if x < light_columns { light } else { dark };
+            image::Rgb([level; 3])
+        });
+        extract(&photo, &ShotInfo::default())
+    }
+
+    #[test]
+    fn exposure_responds_to_the_photo_even_with_a_shared_full_strength_look() {
+        let base = Map::from_iter([(EXPOSURE.into(), Value::from(0.1))]);
+        let look = Map::from_iter([(EXPOSURE.into(), Value::from(0.3))]);
+        for (photo, expected) in [
+            (toned_photo(45, 85, 30), 0.65),
+            (toned_photo(45, 93, 30), 0.60),
+            (toned_photo(198, 250, 30), -0.25),
+        ] {
+            let mut settings = crate::presets::blend(&base, &look, 1.0);
+            ExposureAdjustment::from_features(&photo).unwrap().apply(&mut settings);
+            assert_eq!(settings[EXPOSURE], expected);
+        }
+    }
+
+    #[test]
+    fn exposure_keeps_balanced_and_high_contrast_photos_at_the_learned_setting() {
+        for photo in [
+            toned_photo(110, 200, 30),
+            toned_photo(43, 252, 12),
+            toned_photo(0, 0, 0),
+        ] {
+            assert!(ExposureAdjustment::from_features(&photo).is_none());
+        }
+        let bright = toned_photo(198, 250, 30);
+        let mut settings = Map::from_iter([(EXPOSURE.into(), Value::from(-0.5))]);
+        ExposureAdjustment::from_features(&bright).unwrap().apply(&mut settings);
+        assert_eq!(settings[EXPOSURE], -0.5);
+    }
 
     #[test]
     fn zero_and_nonfinite_metadata_use_finite_defaults() {

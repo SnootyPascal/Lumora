@@ -38,7 +38,7 @@
 
 <div class="page">
 	<header>
-		<h2>Connect</h2>
+		<h2>Connections</h2>
 	</header>
 
 	<div class="card">
@@ -97,15 +97,14 @@
 
 <style>
 	.page {
-		padding: 28px 32px;
-		display: flex;
-		flex-direction: column;
-		gap: 20px;
-		max-width: 900px;
+		padding: 28px var(--gutter);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		align-items: start;
+		gap: 18px;
 	}
-	header h2 {
-		font-size: 26px;
-	}
+	header, .page > p { grid-column: 1 / -1; }
+	header h2 { font-size: clamp(32px, 5vw, 52px); }
 	.card {
 		display: flex;
 		flex-direction: column;
@@ -153,5 +152,8 @@
 	}
 	.small {
 		font-size: 13px;
+	}
+	@media (max-width: 780px) {
+		.page { grid-template-columns: minmax(0, 1fr); }
 	}
 </style>

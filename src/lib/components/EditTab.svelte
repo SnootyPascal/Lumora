@@ -65,6 +65,7 @@
 	// The flow: try the samples, then edit the rest, then keep or undo.
 	type Phase = 'ready' | 'testing' | 'tested' | 'editing' | 'edited' | 'undoing' | 'cleaning' | 'checking' | 'finished';
 	let phase = $state<Phase>('ready');
+	let replaceExisting = $state(false);
 	let tested = $state<string[]>([]);
 	let edited = $state<string[]>([]);
 	let job = $state<JobStatus | null>(null);
@@ -81,6 +82,7 @@
 			if (key === lastTargets || busy) return;
 			lastTargets = key;
 			phase = 'ready';
+			replaceExisting = false;
 			tested = [];
 			edited = [];
 			job = null;
@@ -140,18 +142,24 @@
 	}
 
 	const tryTest = () =>
-		run('testing', 'tested', () => api.editPhotos(samples, TEST_COLLECTION), (result) => {
+		run('testing', 'tested', () => api.editPhotos(samples, TEST_COLLECTION, replaceExisting), (result) => {
 			tested = result.applied_paths ?? [];
 			edited = tested;
 		});
 	const editRest = () =>
-		run('editing', 'edited', () => api.editPhotos(rest), (result) => {
+		run('editing', 'edited', () => api.editPhotos(rest, null, replaceExisting), (result) => {
 			edited = [...new Set([...edited, ...(result.applied_paths ?? [])])];
 		});
 	const editAll = () =>
-		run('editing', 'edited', () => (chosen.length ? api.editPhotos(targets) : api.editSelection()), (result) => {
+		run('editing', 'edited', () => (chosen.length ? api.editPhotos(targets, null, replaceExisting) : api.editSelection(replaceExisting)), (result) => {
 			edited = result.applied_paths ?? [];
 		});
+	const prepareReplacement = () => {
+		replaceExisting = true;
+		phase = 'ready';
+		notice = null;
+		error = null;
+	};
 	const undoTest = () =>
 		run('undoing', 'ready', () => api.photoAction('undo', tested), () => {
 			edited = edited.filter((p) => !tested.includes(p));
@@ -188,11 +196,7 @@
 
 <div class="page">
 	<header>
-		<h2>Review &amp; send</h2>
-		<p class="muted">
-			Check the recipe and the preview, try it on a few photos, then edit the rest. Every change stays editable in
-			Lightroom, and you can undo it.
-		</p>
+		<h2>Lightroom handoff</h2>
 	</header>
 
 	{#if setup.some((s) => !s.done)}
@@ -211,98 +215,6 @@
 	{/if}
 
 	<div class="grid">
-		<div class="card recipe">
-			<button class="row" onclick={() => go('photos')}>
-				<span class="label">Photos</span>
-				<span class="value">
-					{targets.length ? plural(targets.length) : 'None chosen'}
-					{#if !chosen.length && targets.length}<span class="muted small"> · Lightroom selection</span>{/if}
-				</span>
-				<span class="edit">Change</span>
-			</button>
-			<button class="row" onclick={() => go('styles')}>
-				<span class="label">Style</span>
-				<span class="value">{style?.name ?? 'None yet'}</span>
-				<span class="edit">Change</span>
-			</button>
-			<button class="row" onclick={() => go('looks')}>
-				<span class="label">Look</span>
-				<span class="value">
-					{config.look ? `${config.look.name.trim()} · ${Math.round(config.look.amount * 100)}%` : 'None'}
-				</span>
-				<span class="edit">Change</span>
-			</button>
-			<button class="row" onclick={() => go('retouch')}>
-				<span class="label">Retouch</span>
-				<span class="value">
-					{config.retouch.length ? config.retouch.map((r) => RETOUCH_LABELS[r] ?? r).join(', ') : 'None'}
-				</span>
-				<span class="edit">Change</span>
-			</button>
-
-			<div class="actions">
-				{#if busy && job}
-					<div class="job">
-						{#if job.state === 'running' && job.stage && job.total}
-							<div class="prog-head">
-								<span>{job.stage}</span>
-								<span class="muted">{job.done} of {job.total}{eta != null ? ` · about ${eta} min left` : ''}</span>
-							</div>
-							<div class="bar"><div style:width="{((job.done ?? 0) / job.total) * 100}%"></div></div>
-							<div class="muted small">You can keep working in Lightroom while this runs.</div>
-						{:else}
-							<div class="muted">
-								{job.state === 'running' ? 'Lightroom has received the job. Waiting for progress…' : 'Job saved locally. Waiting for the Lightroom plug-in.'}
-							</div>
-						{/if}
-					</div>
-				{:else if busy}
-					<div class="job muted">Getting the edits ready…</div>
-				{:else if blocked}
-					<p class="muted small center">{blocked}</p>
-				{:else if !targets.length}
-					<button class="btn primary big" onclick={() => go('photos')}>Choose photos</button>
-				{:else if phase === 'ready'}
-					{#if targets.length > samples.length}
-						<button class="btn primary big" onclick={tryTest}>Try on {plural(samples.length)} first</button>
-						<p class="muted small center">
-							Edits the samples on the right and puts them in a “{TEST_COLLECTION}” collection in Lightroom, so you can
-							check the real result before doing all {targets.length}.
-						</p>
-						<button class="link center" onclick={editAll}>Skip the test and edit all {targets.length}</button>
-					{:else}
-						<button class="btn primary big" onclick={editAll}>Edit {plural(targets.length)}</button>
-					{/if}
-				{:else if phase === 'tested'}
-					<div class="job ok">
-						<strong>{plural(tested.length)} edited.</strong>
-						<div class="muted small">
-							Lightroom is showing them in the “{TEST_COLLECTION}” collection. Happy with them? Edit the rest. Not quite?
-							Undo, adjust the look or retouching, and try again.
-						</div>
-					</div>
-					<button class="btn primary big" onclick={editRest}>Looks good, edit the other {rest.length}</button>
-					<button class="btn" onclick={undoTest}>Undo the samples</button>
-				{:else if phase === 'edited'}
-					<div class="job ok">
-						<strong>Done. {plural(edited.length)} edited.</strong>
-						{#if job?.message}<div class="muted small">{job.message}</div>{/if}
-						<div class="muted small">
-							Each photo has a “Before Lumora” snapshot, so you can undo. When you're happy, keep the edits and clean
-							the snapshots up.
-						</div>
-					</div>
-					<button class="btn primary big" onclick={keep}>Keep edits &amp; clean up</button>
-					<button class="btn" onclick={checkMasks}>Check masks again</button>
-					<button class="btn" onclick={undoAll}>Undo all {edited.length}</button>
-				{:else if phase === 'finished'}
-					<div class="job ok"><strong>All set.</strong> The edits are yours to fine-tune in Lightroom.</div>
-				{/if}
-				{#if notice}<div class="job">{notice}</div>{/if}
-				{#if error}<div class="job err">{error}</div>{/if}
-			</div>
-		</div>
-
 		<div class="card preview">
 			{#if bigPath && style}
 				<div class="pv">
@@ -341,19 +253,122 @@
 				</div>
 			{/if}
 		</div>
+		<div class="card recipe">
+			<button class="row" onclick={() => go('photos')}>
+				<span class="label">Photos</span>
+				<span class="value">
+					{targets.length ? plural(targets.length) : 'None chosen'}
+					{#if !chosen.length && targets.length}<span class="muted small"> · Lightroom selection</span>{/if}
+				</span>
+				<span class="edit">Change</span>
+			</button>
+			<button class="row" onclick={() => go('styles')}>
+				<span class="label">Style</span>
+				<span class="value">{style?.name ?? 'None yet'}</span>
+				<span class="edit">Change</span>
+			</button>
+			<button class="row" onclick={() => go('looks')}>
+				<span class="label">Look</span>
+				<span class="value">
+					{config.look ? `${config.look.name.trim()} · ${Math.round(config.look.amount * 100)}%` : 'None'}
+				</span>
+				<span class="edit">Change</span>
+			</button>
+			<button class="row" onclick={() => go('retouch')}>
+				<span class="label">Retouch</span>
+				<span class="value">
+					{config.retouch.length ? config.retouch.map((r) => RETOUCH_LABELS[r] ?? r).join(', ') : 'None'}
+				</span>
+				<span class="edit">Change</span>
+			</button>
+
+			<div class="actions">
+				{#if phase === 'ready' && targets.length && !blocked}
+					<label class="replace">
+						<input type="checkbox" bind:checked={replaceExisting} />
+						<span>Replace previous edits</span>
+					</label>
+				{/if}
+				{#if busy && job}
+					<div class="job">
+						{#if job.state === 'running' && job.stage && job.total}
+							<div class="prog-head">
+								<span>{job.stage}</span>
+								<span class="muted">{job.done} of {job.total}{eta != null ? ` · about ${eta} min left` : ''}</span>
+							</div>
+							<div class="bar"><div style:width="{((job.done ?? 0) / job.total) * 100}%"></div></div>
+							<div class="muted small">You can keep working in Lightroom while this runs.</div>
+						{:else}
+							<div class="muted">
+								{job.state === 'running' ? 'Lightroom has received the job. Waiting for progress…' : 'Job saved locally. Waiting for the Lightroom plug-in.'}
+							</div>
+						{/if}
+					</div>
+				{:else if busy}
+					<div class="job muted">Getting the edits ready…</div>
+				{:else if blocked}
+					<p class="muted small center">{blocked}</p>
+				{:else if !targets.length}
+					<button class="btn primary big" onclick={() => go('photos')}>Choose photos</button>
+				{:else if replaceExisting && !lr.can_replace_edits && (phase === 'ready' || phase === 'tested')}
+					<p class="muted small">Update the Lumora plug-in and restart Lightroom Classic to replace edits.</p>
+					<button class="btn" onclick={() => go('connect')}>Lightroom connection</button>
+				{:else if phase === 'ready'}
+					{#if targets.length > samples.length}
+						<button class="btn primary big" onclick={tryTest}>Try on {plural(samples.length)} first</button>
+						<p class="muted small center">
+							Edits the samples shown here and puts them in a “{TEST_COLLECTION}” collection in Lightroom, so you can
+							check the real result before doing all {targets.length}.
+						</p>
+						<button class="link center" onclick={editAll}>Skip the test and edit all {targets.length}</button>
+					{:else}
+						<button class="btn primary big" onclick={editAll}>Edit {plural(targets.length)}</button>
+					{/if}
+				{:else if phase === 'tested'}
+					<div class="job ok">
+						<strong>{plural(tested.length)} edited.</strong>
+						<div class="muted small">
+							Lightroom is showing them in the “{TEST_COLLECTION}” collection. Happy with them? Edit the rest. Not quite?
+							Undo, adjust the look or retouching, and try again.
+						</div>
+					</div>
+					<button class="btn primary big" onclick={editRest}>Looks good, edit the other {rest.length}</button>
+					<button class="btn" onclick={undoTest}>Undo the samples</button>
+				{:else if phase === 'edited'}
+					<div class="job ok">
+						<strong>Done. {plural(edited.length)} edited.</strong>
+						{#if job?.message}<div class="muted small">{job.message}</div>{/if}
+						<div class="muted small">
+							Each photo has a Lumora snapshot, so you can undo. When you're happy, keep the edits and clean
+							the snapshots up.
+						</div>
+					</div>
+					<button class="btn primary big" onclick={keep}>Keep edits &amp; clean up</button>
+					<button class="btn" onclick={checkMasks}>Check masks again</button>
+					<button class="btn" onclick={undoAll}>Undo all {edited.length}</button>
+					<button class="btn ghost" onclick={prepareReplacement}>Edit these photos again</button>
+				{:else if phase === 'finished'}
+					<div class="job ok"><strong>All set.</strong> The edits are yours to fine-tune in Lightroom.</div>
+					<button class="btn" onclick={prepareReplacement}>Edit these photos again</button>
+				{/if}
+				{#if notice}<div class="job">{notice}</div>{/if}
+				{#if error}<div class="job err">{error}</div>{/if}
+			</div>
+		</div>
+
 	</div>
 </div>
 
 <style>
 	.page {
-		padding: 28px 32px;
+		padding: 20px var(--gutter);
 		display: flex;
 		flex-direction: column;
-		gap: 20px;
+		gap: 14px;
 		height: 100%;
 	}
 	header h2 {
-		font-size: 26px;
+		font-size: 41px;
 		margin-bottom: 4px;
 	}
 	.setup ol {
@@ -380,7 +395,7 @@
 		display: grid;
 		place-items: center;
 		font-size: 12px;
-		color: #1a1208;
+		color: var(--on-accent);
 	}
 	li.done .check {
 		background: var(--leaf);
@@ -388,12 +403,13 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: 340px 1fr;
-		gap: 20px;
+		grid-template-columns: minmax(0, 1fr) minmax(280px, 32%);
+		gap: 14px;
 		flex: 1;
 		min-height: 420px;
 	}
 	.recipe {
+		padding: 12px;
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -413,7 +429,7 @@
 		background: var(--card);
 	}
 	.row:hover .edit {
-		color: var(--beak);
+		color: var(--accent);
 	}
 	.label {
 		grid-area: label;
@@ -441,11 +457,13 @@
 	.actions .btn {
 		justify-content: center;
 	}
+	.replace { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; }
+	.replace input { accent-color: var(--accent); }
 	.center {
 		text-align: center;
 	}
 	.link {
-		color: var(--beak);
+		color: var(--accent);
 		text-decoration: underline;
 		padding: 0;
 		font-size: 13px;
@@ -479,10 +497,12 @@
 	}
 	.bar div {
 		height: 100%;
-		background: linear-gradient(90deg, var(--beak), var(--beak-2));
+		background: var(--accent);
 		transition: width 0.4s;
 	}
 	.preview {
+		padding: 12px;
+		background: var(--well);
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
@@ -509,7 +529,7 @@
 		background: var(--well);
 	}
 	.sample.on {
-		border-color: var(--beak);
+		border-color: var(--accent);
 	}
 	.sample.done::after {
 		content: '✓';
@@ -520,7 +540,7 @@
 		height: 18px;
 		border-radius: 50%;
 		background: var(--leaf);
-		color: #10200f;
+		color: var(--well);
 		font-size: 11px;
 		display: grid;
 		place-items: center;
@@ -536,5 +556,10 @@
 	}
 	.small {
 		font-size: 13px;
+	}
+	@media (max-width: 740px) {
+		.page { height: auto; }
+		.grid { grid-template-columns: minmax(0, 1fr); }
+		.pv { min-height: 260px; }
 	}
 </style>

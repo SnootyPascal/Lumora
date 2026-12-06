@@ -18,7 +18,11 @@ fn err(e: impl std::fmt::Display) -> String {
 
 #[tauri::command]
 pub fn get_config() -> Config {
-    engine::load_config()
+    let mut config = engine::load_config();
+    if let Some(look) = &mut config.look {
+        let _ = look.read_preset();
+    }
+    config
 }
 
 #[tauri::command]
@@ -149,6 +153,8 @@ pub async fn load_preview(path: String, max_edge: u32) -> Res<Preview> {
 pub struct Prediction {
     /// Lightroom slider values the style predicts.
     correction: Map<String, Value>,
+    /// Applied after mixing in any look selected in the preview.
+    exposure_adjustment: Option<features::ExposureAdjustment>,
     /// White balance relative to as-shot, for the preview renderer.
     temperature_shift: f32,
     tint_shift: f32,
@@ -163,20 +169,25 @@ pub async fn predict_one(path: String, style: Option<String>) -> Res<Prediction>
         let f = features::extract(&l.image, &l.info);
         let correction = model.predict(&f);
         let (t, n) = model.wb_shift(&f, &correction);
-        Ok(Prediction { correction, temperature_shift: t, tint_shift: n })
+        let exposure_adjustment = features::ExposureAdjustment::from_features(&f);
+        Ok(Prediction { correction, exposure_adjustment, temperature_shift: t, tint_shift: n })
     })
     .await
     .map_err(err)?
 }
 
 #[tauri::command]
-pub async fn edit_selection() -> Res<JobStatus> {
-    tauri::async_runtime::spawn_blocking(edit_selection_blocking).await.map_err(err)?
+pub async fn edit_selection(replace_existing: Option<bool>) -> Res<JobStatus> {
+    tauri::async_runtime::spawn_blocking(move || edit_selected(replace_existing.unwrap_or(false))).await.map_err(err)?
 }
 
 /// Edit whatever is selected in Lightroom. Shared by the Edit button and
 /// the global shortcut.
 pub fn edit_selection_blocking() -> Res<JobStatus> {
+    edit_selected(false)
+}
+
+fn edit_selected(replace_existing: bool) -> Res<JobStatus> {
     let lr = engine::lightroom_state();
     if !lr.connected {
         return Err("Lightroom isn't connected. Open Lightroom Classic with the Lumora plugin installed.".into());
@@ -185,7 +196,7 @@ pub fn edit_selection_blocking() -> Res<JobStatus> {
         return Err("Select some photos in Lightroom first.".into());
     }
     let paths: Vec<PathBuf> = lr.selected.iter().map(PathBuf::from).collect();
-    engine::edit(&paths, &EditOptions::default()).map(|(j, _)| j).map_err(err)
+    engine::edit(&paths, &EditOptions { replace_existing, ..Default::default() }).map(|(j, _)| j).map_err(err)
 }
 
 #[tauri::command]
@@ -211,7 +222,7 @@ pub struct CatalogPhoto {
     label: Option<String>,
     capture_time: Option<String>,
     exists: bool,
-    lumora: bool,
+    already_edited: bool,
 }
 
 #[derive(Serialize)]
@@ -240,7 +251,7 @@ pub async fn catalog_photos(catalog: Option<String>) -> Res<CatalogPhotos> {
                 label: p.label,
                 capture_time: p.capture_time,
                 exists: p.exists,
-                lumora: p.lumora,
+                already_edited: p.already_edited,
             })
             .collect();
         photos.sort_by(|a, b| a.capture_time.cmp(&b.capture_time).then(a.name.cmp(&b.name)));
@@ -281,13 +292,13 @@ pub async fn thumbnail(path: String) -> Res<String> {
 /// Edit a chosen set of photos (from the Photos screen). With `collection`,
 /// Lightroom also gathers them in that collection (the test batch).
 #[tauri::command]
-pub async fn edit_photos(paths: Vec<String>, collection: Option<String>) -> Res<JobStatus> {
+pub async fn edit_photos(paths: Vec<String>, collection: Option<String>, replace_existing: Option<bool>) -> Res<JobStatus> {
     tauri::async_runtime::spawn_blocking(move || {
         if paths.is_empty() {
             return Err("No photos chosen.".into());
         }
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let opts = EditOptions { collection, ..Default::default() };
+        let opts = EditOptions { collection, replace_existing: replace_existing.unwrap_or(false), ..Default::default() };
         engine::edit(&paths, &opts).map(|(j, _)| j).map_err(err)
     })
     .await

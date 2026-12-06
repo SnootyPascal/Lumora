@@ -27,6 +27,7 @@ export type LightroomState = {
 	selected: string[];
 	seconds_ago: number | null;
 	plugin_installed: boolean;
+	can_replace_edits: boolean;
 };
 export type JobStatus = {
 	id: string;
@@ -46,6 +47,7 @@ export type ShortcutResult = { Ok?: JobStatus; Err?: string };
 export type Preview = { url: string; width: number; height: number; camera: string };
 export type Prediction = {
 	correction: Record<string, number | string>;
+	exposure_adjustment: { minimum_ev: number; maximum_ev: number; strength: number } | null;
 	temperature_shift: number;
 	tint_shift: number;
 };
@@ -58,7 +60,7 @@ export type CatalogPhoto = {
 	label: string | null;
 	capture_time: string | null;
 	exists: boolean;
-	lumora: boolean;
+	already_edited: boolean;
 };
 export type RetouchOption = { id: string; label: string };
 export type Progress = { stage: string; done: number; total: number };
@@ -78,15 +80,15 @@ export const api = {
 	samplePhotos: (style: string | null, count: number) => invoke<string[]>('sample_photos', { style, count }),
 	loadPreview: (path: string, maxEdge: number) => invoke<Preview>('load_preview', { path, maxEdge }),
 	predictOne: (path: string, style: string | null) => invoke<Prediction>('predict_one', { path, style }),
-	editSelection: () => invoke<JobStatus>('edit_selection'),
+	editSelection: (replaceExisting = false) => invoke<JobStatus>('edit_selection', { replaceExisting }),
 	jobStatus: (id: string) => invoke<JobStatus>('job_status', { id }),
 	retouchOptions: () => invoke<RetouchOption[]>('retouch_options'),
 	mcpCommand: () => invoke<string>('mcp_command'),
 	catalogPhotos: (catalog: string | null) =>
 		invoke<{ catalog: string; photos: CatalogPhoto[] }>('catalog_photos', { catalog }),
 	thumbnail: (path: string) => invoke<string>('thumbnail', { path }),
-	editPhotos: (paths: string[], collection: string | null = null) =>
-		invoke<JobStatus>('edit_photos', { paths, collection }),
+	editPhotos: (paths: string[], collection: string | null = null, replaceExisting = false) =>
+		invoke<JobStatus>('edit_photos', { paths, collection, replaceExisting }),
 	photoAction: (action: 'undo' | 'cleanup' | 'check', paths: string[]) => invoke<JobStatus>('photo_action', { action, paths })
 };
 

@@ -9,6 +9,10 @@ use rawler::rawsource::RawSource;
 use serde::Serialize;
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
+#[path = "image_io.rs"]
+mod image_io;
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ShotInfo {
     pub make: String,
@@ -44,10 +48,12 @@ pub fn is_raw(path: &Path) -> bool {
 
 /// Load a photo scaled so its long edge is at most `max_edge`, upright.
 pub fn load(path: &Path, max_edge: u32) -> Result<Loaded> {
+    anyhow::ensure!(max_edge > 0, "preview size must be greater than zero");
     let (img, info) = if is_raw(path) {
         load_raw_preview(path)?
     } else {
-        let img = image::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let img = load_rendered_image(path, max_edge)
+            .with_context(|| format!("opening {}", path.display()))?;
         (img, ShotInfo { orientation: 1, ..Default::default() })
     };
     let img = if img.width().max(img.height()) > max_edge {
@@ -62,6 +68,18 @@ pub fn load(path: &Path, max_edge: u32) -> Result<Loaded> {
     };
     let img = orient(img, info.orientation);
     Ok(Loaded { image: img.to_rgb8(), info })
+}
+
+fn load_rendered_image(path: &Path, max_edge: u32) -> Result<DynamicImage> {
+    #[cfg(target_os = "macos")]
+    if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(), "psd" | "tif" | "tiff" | "heic" | "heif")
+    }) {
+        return image_io::load(path, max_edge).map(DynamicImage::ImageRgb8);
+    }
+
+    let _ = max_edge;
+    Ok(image::open(path)?)
 }
 
 fn load_raw_preview(path: &Path) -> Result<(DynamicImage, ShotInfo)> {

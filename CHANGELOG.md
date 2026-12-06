@@ -7,7 +7,7 @@
 - Valideert ISO, sluitertijd, diafragma, brandpuntsafstand, witbalans en ontwikkelwaarden vóór gebruik in het stijlmodel.
 - Gebruikt f64 voor featuregemiddelden en varianties en sluit niet-eindige trainingsrijen uit. De regressie sorteert zonder een `partial_cmp().unwrap()` op mogelijk onvergelijkbare invoer.
 - Beperkt voorvertoningsdecodering tijdens stijltraining tot vier parallelle taken. Onleesbare foto's worden gelogd en een stijl vereist minstens 20 bruikbare foto's.
-- Kan compatibele Retoucan-modelbestanden valideren en kopiëren zonder een bestaande stijlnaam te overschrijven.
+- Kan compatibele modelbestanden valideren en kopiëren zonder een bestaande stijlnaam te overschrijven.
 
 ### Lightroom
 
@@ -19,7 +19,8 @@
 
 ### Vormgeving
 
-- Lumora-naam, icoon en kleurenschema's die de lichte of donkere systeemvoorkeur volgen.
+- Bibliotheek met een zijpaneel voor filters, een atelier voor kleur en maskers, en een aparte werkruimte voor stijlmodellen.
+- Eigen Lumora-icoon en een licht en donker thema. Eerder bewerkte foto's hebben één neutraal filter.
 
 ### Verificatie
 

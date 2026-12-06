@@ -55,7 +55,7 @@ local function writeFile(path, text)
 end
 
 function Bridge.writeHeartbeat(cfg)
-  if not writeFile(LrPathUtils.child(cfg.bridge, 'heartbeat.json'), '{"time": ' .. os.time() .. '}') then
+  if not writeFile(LrPathUtils.child(cfg.bridge, 'heartbeat.json'), '{"time": ' .. os.time() .. ', "can_replace_edits": true}') then
     error('Could not write Lumora heartbeat')
   end
 end
@@ -111,14 +111,32 @@ local function findPresets(cfg, wanted)
 end
 
 local SNAPSHOT = 'Before Lumora'
+local REPLACEMENT_SNAPSHOT = 'Before Lumora replacement'
 
 local function findSnapshot(photo)
   local ok, snaps = LrTasks.pcall(function() return photo:getDevelopSnapshots() end)
   if not ok or not snaps then return nil end
+  local replacement
   for _, s in ipairs(snaps) do
     if s.name == SNAPSHOT then return s end
+    if s.name == REPLACEMENT_SNAPSHOT then replacement = s end
   end
-  return nil
+  return replacement
+end
+
+local function removeEditMasks(photo, legacyName)
+  local groups = photo:getDevelopSettings().MaskGroupBasedCorrections or {}
+  local keep = {}
+  local legacyPrefix = legacyName and (legacyName:lower() .. ' ')
+  for _, group in ipairs(groups) do
+    local name = tostring(group.CorrectionName or ''):lower()
+    if name:sub(1, 7) ~= 'lumora ' and not (legacyPrefix and name:sub(1, #legacyPrefix) == legacyPrefix) then
+      keep[#keep + 1] = group
+    end
+  end
+  if #keep < #groups then
+    photo:applyDevelopSettings({ MaskGroupBasedCorrections = keep }, 'Lumora remove previous masks')
+  end
 end
 
 local function findKeyword(catalog)
@@ -229,8 +247,14 @@ local function applyAction(job)
     local snap = photo and findSnapshot(photo)
     if snap and snap.snapshotID then
       if job.action == 'undo' then
+        if snap.name == REPLACEMENT_SNAPSHOT then
+          local status = catalog:withWriteAccessDo('Lumora undo replacement masks', function()
+            removeEditMasks(photo)
+          end, { timeout = 60 })
+          if status ~= 'executed' then error('Could not restore the previous masks: ' .. tostring(status)) end
+        end
         photo:applyDevelopSnapshot(snap.snapshotID)
-        undone[#undone + 1] = photo
+        undone[#undone + 1] = { photo = photo, replacement = snap.name == REPLACEMENT_SNAPSHOT }
       end
       photo:deleteDevelopSnapshot(snap.snapshotID)
       done = done + 1
@@ -241,18 +265,12 @@ local function applyAction(job)
   end
   if #undone > 0 then
     catalog:withWriteAccessDo('Lumora undo', function()
-      for _, photo in ipairs(undone) do
+      for _, item in ipairs(undone) do
+        local photo = item.photo
         if keyword then photo:removeKeyword(keyword) end
         -- Applying a snapshot merges settings, so masks it doesn't mention
         -- survive. Drop Lumora's own masks; keep any the user added.
-        local groups = photo:getDevelopSettings().MaskGroupBasedCorrections or {}
-        local keep = {}
-        for _, g in ipairs(groups) do
-          if not tostring(g.CorrectionName or ''):find('^Lumora ') then keep[#keep + 1] = g end
-        end
-        if #keep < #groups then
-          photo:applyDevelopSettings({ MaskGroupBasedCorrections = keep }, 'Lumora undo masks')
-        end
+        if not item.replacement then removeEditMasks(photo) end
       end
     end, { timeout = 60 })
   end
@@ -299,6 +317,9 @@ local function applyJob(cfg, jobPath)
   local lookPreset = job.look and presets[job.look.uuid]
   local notes = {}
   if job.look and not lookPreset then
+    if job.replace_defaults then
+      return { error = true, message = 'Install the chosen look in Lightroom before replacing any edits.' }
+    end
     notes[#notes + 1] = 'Look "' .. tostring(job.look.name) .. '" was not found in Lightroom.'
   end
   local missingRetouch = 0
@@ -311,7 +332,8 @@ local function applyJob(cfg, jobPath)
 
   local applied, skipped, failed = 0, 0, job.rejected or 0
   if failed > 0 then notes[#notes + 1] = failed .. ' source photos could not be decoded.' end
-  local edited, appliedPaths = {}, {}
+  local edited, appliedPaths, seen = {}, {}, {}
+  local withoutBaseline = 0
   local total = #job.photos
   local progressPath = LrPathUtils.child(LrPathUtils.child(cfg.bridge, 'progress'), tostring(job.id) .. '.json')
   LrFileUtils.createAllDirectories(LrPathUtils.parent(progressPath))
@@ -320,19 +342,30 @@ local function applyJob(cfg, jobPath)
     writeFile(progressPath, '{"stage": ' .. jsonString(stage) .. ', "done": ' .. done .. ', "total": ' .. count .. '}')
   end
 
-  local function alreadyEdited(photo)
+  local function markedEdited(photo)
     for _, keyword in ipairs(photo:getRawMetadata('keywords') or {}) do
-      if keyword:getName() == 'Lumora' then return true end
+      local name = trim(keyword:getName())
+      if name == 'lumora' or (job.legacy_keyword and name == trim(job.legacy_keyword)) then return true end
     end
-    return findSnapshot(photo) ~= nil
+    return false
   end
 
   local function editPhoto(photo, item, keyword)
-    -- Keep the photo's pre-Lumora state so it can be undone in one click.
-    -- Only the first time: re-editing must not overwrite the true original.
-    if not findSnapshot(photo) then
-      local ok, e = LrTasks.pcall(function() photo:createDevelopSnapshot(SNAPSHOT, false) end)
+    local snapshot = findSnapshot(photo)
+    local replace = job.replace_defaults and (snapshot or markedEdited(photo))
+    local original = snapshot and snapshot.name == SNAPSHOT and snapshot.snapshotID
+    if not snapshot then
+      local snapshotName = replace and REPLACEMENT_SNAPSHOT or SNAPSHOT
+      local ok, e = LrTasks.pcall(function() photo:createDevelopSnapshot(snapshotName, false) end)
       if not ok then error('Could not protect original settings: ' .. tostring(e)) end
+    end
+    if replace then
+      if original then
+        photo:applyDevelopSnapshot(original)
+      else
+        photo:applyDevelopSettings(job.replace_defaults, 'Lumora reset previous adjustments')
+      end
+      removeEditMasks(photo, job.legacy_keyword)
     end
     local before = photo:getDevelopSettings().Look
     if lookPreset then photo:applyDevelopPreset(lookPreset, _PLUGIN) end
@@ -352,6 +385,7 @@ local function applyJob(cfg, jobPath)
       if presets[r.uuid] then photo:applyDevelopPreset(presets[r.uuid], _PLUGIN) end
     end
     if keyword then photo:addKeyword(keyword) end
+    return replace and not original
   end
 
   -- Apply in batches so a long job doesn't hold one huge write transaction,
@@ -367,7 +401,10 @@ local function applyJob(cfg, jobPath)
       local item = job.photos[i]
       local ok, photo = LrTasks.pcall(function()
         local found = catalog:findPhotoByPath(item.path)
-        if found and not alreadyEdited(found) then return found end
+        if found and not seen[item.path] and (job.replace_defaults or not (markedEdited(found) or findSnapshot(found))) then
+          seen[item.path] = true
+          return found
+        end
       end)
       if not ok then
         failed = failed + 1
@@ -383,11 +420,10 @@ local function applyJob(cfg, jobPath)
         -- Tag edited photos so they can be found (and skipped) later.
         local keyword = catalog:createKeyword('Lumora', {}, false, nil, true)
         for _, candidate in ipairs(candidates) do
-          -- A duplicate within the same batch is caught by the snapshot.
-          if findSnapshot(candidate.photo) then
+          if not job.replace_defaults and (markedEdited(candidate.photo) or findSnapshot(candidate.photo)) then
             batchSkipped = batchSkipped + 1
           else
-            editPhoto(candidate.photo, candidate.item, keyword)
+            candidate.usedDefaults = editPhoto(candidate.photo, candidate.item, keyword)
             batchEdited[#batchEdited + 1] = candidate
           end
         end
@@ -406,6 +442,7 @@ local function applyJob(cfg, jobPath)
       applied = applied + #batchEdited
       skipped = skipped + batchSkipped
       for _, candidate in ipairs(batchEdited) do
+        if candidate.usedDefaults then withoutBaseline = withoutBaseline + 1 end
         edited[#edited + 1] = candidate.photo
         appliedPaths[#appliedPaths + 1] = jsonString(candidate.item.path)
       end
@@ -447,6 +484,9 @@ local function applyJob(cfg, jobPath)
   LrFileUtils.delete(progressPath .. '.previous')
 
   if skipped > 0 then notes[#notes + 1] = skipped .. ' photos were already edited or are missing from this catalog.' end
+  if withoutBaseline > 0 then
+    notes[#notes + 1] = withoutBaseline .. ' photos had no original snapshot. Standard Lumora adjustments were reset; custom profile settings may remain.'
+  end
   return { applied = applied, skipped = skipped, failed = failed, canceled = canceled, appliedPaths = appliedPaths, message = table.concat(notes, ' ') }
 end
 

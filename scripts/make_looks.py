@@ -1,7 +1,6 @@
 """Generate Lumora's starter looks as Lightroom develop presets (.xmp).
 
-These settings originated in Retoucan and are distributed under the
-project's MIT license. Run: python3 scripts/make_looks.py
+The settings are distributed under the project's MIT license. Run: python3 scripts/make_looks.py
 """
 import hashlib
 from pathlib import Path
@@ -207,7 +206,6 @@ def xmp(name, params, sort):
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
    crs:Copyright="Joe Malott and Lumora contributors (MIT)"
-   crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:ProcessVersion="11.0"
 {attrs}   crs:HasSettings="True">

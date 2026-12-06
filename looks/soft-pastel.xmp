@@ -15,7 +15,6 @@
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
    crs:Copyright="Joe Malott and Lumora contributors (MIT)"
-   crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:ProcessVersion="11.0"
    crs:Contrast2012="-25"

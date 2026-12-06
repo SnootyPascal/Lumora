@@ -16,6 +16,14 @@ pub fn settings_dir() -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn is_legacy_group(group: &str) -> bool {
+    let group = group.trim();
+    group.eq_ignore_ascii_case(crate::LEGACY_APP_NAME)
+        || group.rsplit_once(' ').is_some_and(|(name, kind)| {
+            kind.eq_ignore_ascii_case("looks") && name.eq_ignore_ascii_case(crate::LEGACY_APP_NAME)
+        })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresetInfo {
     pub uuid: String,
@@ -105,9 +113,13 @@ pub fn read(path: &Path) -> Result<PresetInfo> {
     }
 
     let alt = |key: &str| {
-        element(&text, key)
-            .and_then(|b| b.split('>').nth(2).map(|s| s.split('<').next().unwrap_or("").to_string()))
-            .unwrap_or_default()
+        let value = element(&text, key)
+            .and_then(|body| body.split('>').nth(2))
+            .and_then(|item| item.split('<').next())
+            .unwrap_or_default();
+        quick_xml::escape::unescape(value)
+            .map(|decoded| decoded.into_owned())
+            .unwrap_or_else(|_| value.to_owned())
     };
     let uuid = params.get("UUID").and_then(Value::as_str).unwrap_or("").to_string();
     let kind = params.get("PresetType").and_then(Value::as_str).unwrap_or("Normal").to_string();
@@ -156,6 +168,32 @@ pub const BLENDABLE: &[(&str, f64)] = &[
     ("ColorGradeMidtoneLum", 0.0), ("ColorGradeHighlightLum", 0.0), ("ColorGradeGlobalLum", 0.0),
     ("GrainAmount", 0.0), ("PostCropVignetteAmount", 0.0),
 ];
+
+/// Neutral values for the settings Lumora's corrections and starter looks use.
+/// Used for an earlier edit whose original snapshot has been cleaned up.
+pub fn replacement_defaults() -> Map<String, Value> {
+    let mut defaults = BLENDABLE.iter().map(|(key, value)| ((*key).into(), Value::from(*value))).collect::<Map<_, _>>();
+    for key in ["ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue"] {
+        defaults.insert(key.into(), serde_json::json!([0, 0, 255, 255]));
+    }
+    for (key, value) in [
+        ("SplitToningHighlightHue", 0), ("SplitToningShadowHue", 0),
+        ("SplitToningHighlightSaturation", 0), ("SplitToningBalance", 0),
+        ("ColorGradeShadowSat", 0), ("ColorGradeHighlightSat", 0),
+        ("ParametricShadowSplit", 25), ("ParametricMidtoneSplit", 50), ("ParametricHighlightSplit", 75),
+        ("GrainSize", 25), ("GrainFrequency", 50),
+        ("PostCropVignetteFeather", 50), ("PostCropVignetteMidpoint", 50),
+    ] {
+        defaults.insert(key.into(), Value::from(value));
+    }
+    for band in ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"] {
+        defaults.insert(format!("GrayMixer{band}"), Value::from(0));
+    }
+    defaults.insert("ToneCurveName2012".into(), Value::from("Linear"));
+    defaults.insert("ConvertToGrayscale".into(), Value::Bool(false));
+    defaults.insert("WhiteBalance".into(), Value::from("As Shot"));
+    defaults
+}
 
 /// `base + amount * (preset - base)` for every blendable key the preset sets.
 /// Keys the base doesn't have start from their neutral value.
@@ -324,7 +362,6 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
    crs:Copyright="Joe Malott and Lumora contributors (MIT)"
-   crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:CompatibleVersion="251658240"
    crs:ProcessVersion="11.0"

@@ -1,10 +1,6 @@
 # Lumora
 
-**Local AI Photography Studio**
-
-Your style. Your photos. Your machine.
-
-Lumora verwerkt foto's lokaal en gebruikt Adobe Lightroom Classic om bewerkingen toe te passen. Deze broncode is een onafhankelijke fork van [Retoucan v0.2.1](https://github.com/joemalott/retoucan) van Joe Malott. Zie de [MIT-licentie](LICENSE) en het [wijzigingsoverzicht](CHANGELOG.md).
+Lumora verwerkt foto's lokaal en gebruikt Adobe Lightroom Classic om bewerkingen toe te passen. Het project bevat MIT-gelicentieerde code van Joe Malott. Zie de [licentie](LICENSE) en het [wijzigingsoverzicht](CHANGELOG.md).
 
 ## Bouwen op Apple Silicon
 
@@ -22,13 +18,13 @@ De ontwikkelversie start met `bun run tauri dev`. De releasebuild is geconfigure
 
 ## Lightroom koppelen
 
-1. Open Lumora en ga naar **Connect → Install plugin**.
+1. Open Lumora en ga naar **Lightroom → Install plugin**.
 2. Open in Lightroom Classic een tijdelijke testcatalogus met testfoto's. Herstart Lightroom na installatie van de plug-in.
-3. Controleer in **Connect** of Lumora status van de plug-in en het pad van de testcatalogus ontvangt.
-4. Gebruik **Styles → Import model…** om een Retoucan-modelbestand te kopiëren of train een stijl met minimaal 20 bewerkte, leesbare foto's.
+3. Controleer onder **Lightroom** of Lumora status van de plug-in en het pad van de testcatalogus ontvangt.
+4. Gebruik **Style models → Import model…** om een bestaand model te kopiëren of train een stijl met minimaal 20 bewerkte, leesbare foto's.
 5. Selecteer een kleine reeks foto's in Lightroom en start een testbewerking in Lumora. Controleer de teller, ontwikkelinstellingen, de snapshot **Before Lumora**, trefwoord **Lumora** en het ongedaan maken.
 
-Retoucan-modellen staan normaal in `~/Library/Application Support/com.joemalott.retoucan/styles/`. Import accepteert versie 1 van het modelbestand. Lumora bewaart de kopie in `~/Library/Application Support/studio.lumora.photo/styles/`. Gelijke namen krijgen een volgnummer, zodat een bestaand Lumora-model behouden blijft. Nieuwe configuratie, wachtrij, trefwoorden, snapshots, preset-ID's en sneltoetsen zijn van Lumora zelf.
+Import accepteert versie 1 van het modelbestand. Lumora bewaart de kopie in `~/Library/Application Support/studio.lumora.photo/styles/`. Gelijke namen krijgen een volgnummer, zodat een bestaand Lumora-model behouden blijft. Nieuwe configuratie, wachtrij, trefwoorden, snapshots, preset-ID's en sneltoetsen zijn van Lumora zelf.
 
 ## Architectuur en diagnose
 

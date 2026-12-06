@@ -9,6 +9,9 @@ pub mod presets;
 pub mod raw;
 pub mod style;
 
+// Lightroom catalogs and preset folders from older installs use this identifier.
+pub(crate) const LEGACY_APP_NAME: &str = "Retoucan";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()

@@ -55,7 +55,7 @@
 	async function importStyle() {
 		error = null;
 		try {
-			const path = await open({ title: 'Import a Lumora or Retoucan model',
+			const path = await open({ title: 'Import a style model',
 				filters: [{ name: 'Style model', extensions: ['json'] }] });
 			if (typeof path !== 'string') return;
 			const model = await api.importStyle(path);
@@ -92,14 +92,11 @@
 
 <div class="page">
 	<header>
-		<h2>Styles</h2>
-		<p class="muted">
-			A style is what Lumora learns from photos you've already edited: how you set exposure, white balance and tone for
-			different kinds of light. Point it at any edited Lightroom catalog. It only reads; nothing in the catalog changes.
-		</p>
+		<h2>Style models</h2>
+		<p class="muted">Train Lumora on a Lightroom catalog you’ve already edited.</p>
 	</header>
 
-	<div class="card learn">
+	<section class="card learn" aria-label="Train or import a model">
 		<h3>Learn a new style</h3>
 		<div class="form">
 			<button class="btn" onclick={choose} disabled={training}>
@@ -122,9 +119,9 @@
 			Tip: a few hundred edited photos from similar shoots works well. The original photo files need to be reachable, so
 			plug in any external drive first.
 		</p>
-	</div>
+	</section>
 
-	<div class="list">
+	<section class="list" aria-label="Saved models">
 		{#each styles as s}
 			{@const active = config.style === s.id || (!config.style && styles[0]?.id === s.id)}
 			<div class="card style" class:active>
@@ -156,34 +153,26 @@
 					{/each}
 				</div>
 			</div>
+		{:else}
+			<p class="muted">No saved style models.</p>
 		{/each}
-	</div>
+	</section>
 </div>
 
 <style>
 	.page {
-		padding: 28px 32px;
-		display: flex;
-		flex-direction: column;
-		gap: 20px;
-	}
-	header h2 {
-		font-size: 26px;
-		margin-bottom: 4px;
-	}
-	header p {
-		max-width: 720px;
-	}
-	.learn {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-	.form {
+		padding: 28px var(--gutter);
 		display: grid;
-		grid-template-columns: auto 1fr auto;
-		gap: 10px;
+		grid-template-columns: minmax(0, 1fr) minmax(250px, 30%);
+		gap: 18px;
+		align-items: start;
 	}
+	header { grid-column: 1 / -1; }
+	header h2 { font-size: clamp(32px, 5vw, 52px); }
+	.learn { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; gap: 12px; }
+	.form { display: grid; gap: 8px; }
+	.form button { overflow-wrap: anywhere; }
+
 	.progress {
 		display: flex;
 		flex-direction: column;
@@ -197,19 +186,21 @@
 	}
 	.bar div {
 		height: 100%;
-		background: linear-gradient(90deg, var(--beak), var(--beak-2));
+		background: var(--accent);
 		transition: width 0.3s;
 	}
 	.err {
 		color: var(--rose);
 	}
 	.list {
+		grid-column: 1;
+		grid-row: 2;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
 	}
 	.style.active {
-		border-color: var(--beak);
+		border-color: var(--accent);
 	}
 	.head {
 		display: flex;
@@ -229,7 +220,7 @@
 	}
 	.arow {
 		display: grid;
-		grid-template-columns: 110px 160px 1fr;
+		grid-template-columns: minmax(72px, 1fr) minmax(48px, 1fr) minmax(110px, 1.4fr);
 		gap: 12px;
 		align-items: center;
 		font-size: 14px;
@@ -250,5 +241,9 @@
 	.btn.small {
 		padding: 6px 12px;
 		font-size: 13px;
+	}
+	@media (max-width: 760px) {
+		.page { grid-template-columns: minmax(0, 1fr); }
+		.learn, .list { grid-column: auto; grid-row: auto; }
 	}
 </style>

@@ -89,11 +89,11 @@
 		url = null;
 		prediction = predictions[path] ?? null;
 		const [p, pred] = await Promise.all([
-			api.loadPreview(path, 1600),
+			api.loadPreview(path, 1600).catch(() => null),
 			predictions[path] ? Promise.resolve(predictions[path]) : api.predictOne(path, config.style).catch(() => null)
 		]);
 		if (current !== path) return;
-		url = p.url;
+		url = p?.url ?? null;
 		if (pred) predictions[path] = pred;
 		prediction = pred;
 	}
@@ -131,218 +131,125 @@
 		{#if note}<p class="muted small">{note}</p>{/if}
 	</section>
 
-	<section class="side">
-		<div class="card controls">
-			<h3>{picked ? picked.name : 'No look'}</h3>
-			{#if picked}
-				<p class="muted small source">
-					{picked.builtin ? 'Built into Lumora' : `From your Lightroom presets · ${picked.group || 'Other'}`}
-				</p>
-			{/if}
-			{#if picked?.has_table}
-				<p class="muted small">
-					This look includes a color table (LUT). The preview shows its sliders; Lightroom adds the color table.
-				</p>
-			{/if}
-			<label class="slider">
-				<span>Strength <b>{Math.round(amount * 100)}%</b></span>
-				<input type="range" min="0" max="1" step="0.01" bind:value={amount} disabled={!picked} />
-			</label>
-			<label class="check"><input type="checkbox" bind:checked={applyStyle} /> Include my style's corrections</label>
-			<label class="check"><input type="checkbox" bind:checked={compare} /> Before / after</label>
-			<button class="btn primary" disabled={!dirty} onclick={use}>
-				{dirty ? 'Use this look' : 'In use'}
-			</button>
+	<section class="controls" aria-label="Look settings">
+		<h2>Color treatment</h2>
+		<h3>{picked ? picked.name : 'No look'}</h3>
+		{#if picked}
+			<p class="muted small source">
+				{picked.builtin ? 'Built into Lumora' : `From your Lightroom presets · ${picked.group || 'Other'}`}
+			</p>
+		{/if}
+		{#if picked?.has_table}
+			<p class="muted small">
+				This look includes a color table (LUT). The preview shows its sliders; Lightroom adds the color table.
+			</p>
+		{/if}
+		<label class="slider">
+			<span>Strength <b>{Math.round(amount * 100)}%</b></span>
+			<input type="range" min="0" max="1" step="0.01" bind:value={amount} disabled={!picked} />
+		</label>
+		<label class="check"><input type="checkbox" bind:checked={applyStyle} /> Include my style's corrections</label>
+		<label class="check"><input type="checkbox" bind:checked={compare} /> Before / after</label>
+		<button class="btn primary" disabled={!dirty} onclick={use}>
+			{dirty ? 'Use this look' : 'In use'}
+		</button>
+	</section>
+	<section class="palette" aria-label="Look collection">
+		<div class="palette-head">
+			<h3>Look collection</h3>
+			<input type="search" aria-label="Search looks" placeholder="Search looks" bind:value={query} />
 		</div>
-
-		<input type="search" placeholder="Search looks" bind:value={query} />
-
 		<div class="list">
-			<button class="look" class:on={!picked} onclick={() => pick(null)}>No look</button>
+			<button class="look" class:on={!picked} aria-pressed={!picked} onclick={() => pick(null)}>No look</button>
 			{#if builtin.length}
-				<div class="section">Built into Lumora</div>
-				{#each builtin as l}
-					<button class="look" class:on={picked?.uuid === l.uuid} onclick={() => pick(l)}>
-						<span>{l.name}</span>
-						{#if l.has_table}<span class="tag">LUT</span>{/if}
-					</button>
-				{/each}
+				<div class="section">
+					<p>Lumora looks</p>
+					<div class="swatches">
+						{#each builtin as l (l.uuid)}
+							<button class="look" class:on={picked?.uuid === l.uuid} aria-pressed={picked?.uuid === l.uuid} onclick={() => pick(l)}>{l.name}{l.has_table ? ' · LUT' : ''}</button>
+						{/each}
+					</div>
+				</div>
 			{/if}
-			{#if groups.length}
-				<div class="section">From your Lightroom presets</div>
-				{#each groups as [group, items]}
-					<div class="group">{group}</div>
-					{#each items as l}
-						<button class="look" class:on={picked?.uuid === l.uuid} onclick={() => pick(l)}>
-							<span>{l.name}</span>
-							{#if l.has_table}<span class="tag">LUT</span>{/if}
-						</button>
-					{/each}
-				{/each}
-			{/if}
-			{#if !looks.length}
-				<p class="muted small pad">
-					No presets found. Install the Lightroom plugin (Connect tab) to add Lumora's starter looks.
-				</p>
-			{/if}
+			{#each groups as [group, items] (group)}
+				<div class="section">
+					<p>{group}</p>
+					<div class="swatches">
+						{#each items as l (l.path)}
+							<button class="look" class:on={picked?.uuid === l.uuid} aria-pressed={picked?.uuid === l.uuid} onclick={() => pick(l)}>{l.name}{l.has_table ? ' · LUT' : ''}</button>
+						{/each}
+					</div>
+				</div>
+			{/each}
+			{#if !looks.length}<p class="muted small">Install the Lightroom plug-in to add Lumora's starter looks.</p>{/if}
 		</div>
-
 		<details class="about">
-			<summary>Where do these looks come from?</summary>
-			<p>
-				Lumora doesn't take uploads. It scans the presets and profiles Lightroom Classic already has installed{ownCount
-					? ` (${ownCount} found)`
-					: ''}, plus the fifteen looks built into Lumora.
-			</p>
-			<p>
-				To add your own, import them in Lightroom: Develop module, Presets panel, <b>+</b>, Import Presets. Then
-				reopen this tab. A LUT (.cube file) has to be made into a Lightroom profile or preset first; Lumora can't
-				read a bare .cube file.
-			</p>
-			{#if folder}<p class="path">{folder}</p>{/if}
+			<summary>Importing presets</summary>
+			<p>Import .xmp presets in Lightroom Classic under Develop › Presets › + › Import Presets. Reopen Color to refresh the collection. {ownCount} imported presets available.</p>
+			{#if folder}<p class="mono">{folder}</p>{/if}
 		</details>
 	</section>
 </div>
 
 <style>
 	.page {
+		min-height: 100%;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 320px;
-		height: 100%;
+		grid-template-columns: minmax(0, 1fr) minmax(232px, 26%);
+		grid-template-rows: minmax(350px, 1fr) auto;
 	}
-	.viewer {
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-		padding: 24px;
-		min-height: 0;
-	}
-	.pv {
-		flex: 1;
-		min-height: 0;
-	}
-	.strip {
-		display: flex;
-		gap: 8px;
-		overflow-x: auto;
-		padding-bottom: 4px;
-	}
+	.viewer { min-width: 0; display: flex; flex-direction: column; padding: 18px var(--gutter); gap: 10px; background: var(--well); }
+	.pv { flex: 1; min-height: 260px; }
+	.strip { display: flex; gap: 6px; overflow-x: auto; }
 	.thumb {
 		flex: none;
-		width: 92px;
-		height: 62px;
-		border-radius: 8px;
+		width: 70px;
+		height: 47px;
+		border: 1px solid var(--line);
+		border-radius: 4px;
 		overflow: hidden;
-		background: var(--well);
-		border: 2px solid transparent;
+		background: var(--panel);
 		padding: 0;
 	}
-	.thumb.on {
-		border-color: var(--beak);
-	}
-	.thumb img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-	.side {
-		border-left: 1px solid var(--line);
-		background: var(--panel);
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		padding: 18px;
-		min-height: 0;
-	}
+	.thumb.on { border-color: var(--accent); }
+	.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 	.controls {
 		display: flex;
 		flex-direction: column;
+		align-items: stretch;
 		gap: 12px;
-		padding: 16px;
-		background: var(--card);
+		padding: 20px;
+		border-left: 1px solid var(--line);
+		background: var(--panel);
 	}
-	.slider span {
-		display: flex;
-		justify-content: space-between;
-		font-size: 14px;
-	}
-	.check {
-		display: flex;
-		gap: 8px;
-		align-items: center;
-		font-size: 14px;
-	}
-	.check input {
-		accent-color: var(--beak);
-	}
+	.controls h2 { font-size: clamp(26px, 3vw, 37px); line-height: 1.1; }
+	.source { margin-top: -7px; }
+	.slider span { display: flex; justify-content: space-between; }
+	.check { display: flex; gap: 7px; align-items: center; font-size: 13px; }
+	.check input { accent-color: var(--accent); }
+	.palette { grid-column: 1 / -1; padding: 12px var(--gutter) 16px; border-top: 1px solid var(--line); }
+	.palette-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+	.palette-head input { max-width: 210px; }
 	.list {
-		overflow-y: auto;
-		flex: 1;
-		min-height: 0;
-		margin: 0 -6px;
+		max-height: 152px;
+		overflow: auto;
+		display: grid;
+		align-items: start;
+		justify-items: start;
+		gap: 6px;
+		padding: 4px;
 	}
-	.source {
-		margin-top: -6px;
-	}
-	.section {
-		font-size: 12.5px;
-		font-weight: 600;
-		color: var(--beak-2);
-		padding: 16px 10px 2px;
-		border-top: 1px solid var(--line);
-		margin-top: 8px;
-	}
-	.about {
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.about summary {
-		cursor: pointer;
-	}
-	.about p {
-		margin: 8px 0 0;
-		line-height: 1.45;
-	}
-	.about .path {
-		font-family: ui-monospace, monospace;
-		font-size: 11px;
-		word-break: break-all;
-		user-select: text;
-	}
-	.group {
-		font-size: 11.5px;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--muted);
-		padding: 14px 10px 4px;
-	}
-	.look {
-		width: 100%;
-		text-align: left;
-		padding: 7px 10px;
-		border-radius: 8px;
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		font-size: 14px;
-	}
-	.look:hover {
-		background: var(--card);
-	}
-	.look.on {
-		background: rgba(255, 138, 31, 0.16);
-		color: var(--beak-2);
-	}
-	.tag {
-		font-size: 10.5px;
-		padding: 1px 6px;
-		border-radius: 6px;
-		border: 1px solid var(--line);
-		color: var(--muted);
-	}
-	.pad {
-		padding: 10px;
+	.section { width: 100%; padding: 6px 0; border-top: 1px solid var(--line); }
+	.section p { margin-bottom: 5px; font-size: 11px; color: var(--muted); }
+	.swatches { display: flex; flex-wrap: wrap; gap: 5px; }
+	.look { padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); font-size: 12px; }
+	.look:hover, .look.on { border-color: var(--accent); }
+	.look.on { background: var(--accent-surface); color: var(--accent); }
+	.about { padding-top: 8px; color: var(--muted); font-size: 12px; }
+	.about summary { cursor: pointer; }
+	.about p { margin-top: 6px; overflow-wrap: anywhere; }
+	@media (max-width: 660px) {
+		.page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+		.controls { border-left: 0; border-top: 1px solid var(--line); }
 	}
 </style>

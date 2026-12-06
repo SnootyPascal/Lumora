@@ -23,6 +23,10 @@ const PASS_THROUGH = [
 	'GrainSize', 'PostCropVignetteMidpoint', 'ConvertToGrayscale'
 ];
 
+function roundExposure(value: number): number {
+	return Math.sign(value) * Math.round(Math.abs(value) * 100) / 100;
+}
+
 /** Preview parameters for a photo: the style's correction plus a look at `amount`. */
 export function previewParams(
 	prediction: Prediction | null,
@@ -41,11 +45,20 @@ export function previewParams(
 		for (const [k, v] of Object.entries(look)) {
 			if (BLENDABLE.has(k) && typeof v === 'number') {
 				const base = typeof out[k] === 'number' ? (out[k] as number) : 0;
-				out[k] = base + amount * (v - base);
+				const mixed = base + amount * (v - base);
+				out[k] = k === 'Exposure2012' ? roundExposure(mixed) : mixed;
 			} else if (PASS_THROUGH.includes(k)) {
 				out[k] = v;
 			}
 		}
+	}
+	const exposureAdjustment = prediction?.exposure_adjustment;
+	if (exposureAdjustment) {
+		const { minimum_ev, maximum_ev, strength } = exposureAdjustment;
+		const value = typeof out.Exposure2012 === 'number' ? out.Exposure2012 : 0;
+		const exposure = Math.max(-5, Math.min(5, value));
+		const limit = Math.max(minimum_ev, Math.min(maximum_ev, exposure));
+		out.Exposure2012 = roundExposure(exposure + strength * (limit - exposure));
 	}
 	return out as DevelopParams;
 }

@@ -11,9 +11,11 @@
 	import { api, type Config, type LightroomState, type ShortcutResult, type StyleSummary } from '$lib/api';
 
 	type Tab = 'photos' | 'edit' | 'looks' | 'retouch' | 'styles' | 'connect';
-	// The editing flow, in order. Styles and Lightroom are one-time setup.
-	const STEPS: Tab[] = ['photos', 'looks', 'retouch', 'edit'];
-	const STEP_LABELS: Record<string, string> = { photos: 'Photos', looks: 'Look', retouch: 'Retouch', edit: 'Review & send' };
+	const ATELIER = [
+		{ id: 'looks', label: 'Color' },
+		{ id: 'retouch', label: 'Masks' },
+		{ id: 'edit', label: 'Send to Lightroom' }
+	] as const;
 
 	let tab = $state<Tab>('photos');
 	let chosen = $state<string[]>([]);
@@ -24,21 +26,18 @@
 		catalog: null,
 		selected: [],
 		seconds_ago: null,
-		plugin_installed: false
+		plugin_installed: false,
+		can_replace_edits: false
 	});
 
 	let shortcut = $state<ShortcutResult | null>(null);
+	let openedHandoff = $state(false);
 
-	let styleName = $derived((styles.find((s) => s.id === config.style) ?? styles[0])?.name ?? 'None yet');
-	let summaries = $derived<Record<string, string>>({
-		photos: chosen.length ? `${chosen.length} photos` : 'Choose from your cull',
-		looks: config.look ? `${config.look.name.trim()} · ${Math.round(config.look.amount * 100)}%` : 'No look',
-		retouch: config.retouch.length ? `${config.retouch.length} retouch${config.retouch.length === 1 ? '' : 'es'}` : 'None',
-		edit: 'Try, edit, undo'
-	});
-	let stepIndex = $derived(STEPS.indexOf(tab));
+	let inAtelier = $derived(ATELIER.some((tool) => tool.id === tab));
+	let connection = $derived(lr.connected ? 'Connected' : lr.plugin_installed ? 'Offline' : 'Set up');
 
 	function go(t: Tab) {
+		if (t === 'edit') openedHandoff = true;
 		tab = t;
 		shortcut = null;
 	}
@@ -59,7 +58,7 @@
 		const t = setInterval(poll, 2000);
 		// The global edit shortcut fired: show the Edit tab so its progress or error is visible.
 		const off = listen<ShortcutResult>('shortcut-edit', (e) => {
-			tab = 'edit';
+			go('edit');
 			shortcut = e.payload;
 			poll();
 		});
@@ -70,71 +69,52 @@
 	});
 </script>
 
-<div class="app">
-	<aside>
-		<div class="brand">
-			<Logo size={36} />
-			<div>
-				<h1>Lumora</h1>
-				<p class="muted small">Local AI Photography Studio</p>
-				<p class="muted small">Your style. Your photos. Your machine.</p>
-			</div>
-		</div>
-		<nav>
-			{#each STEPS as id, i}
-				<button class="step" class:active={tab === id} onclick={() => go(id)}>
-					<span class="num">{i + 1}</span>
-					<span class="text">
-						<span>{STEP_LABELS[id]}</span>
-						<small>{summaries[id]}</small>
-					</span>
-				</button>
-			{/each}
+<div class="workspace">
+	<header class="topbar">
+		<button class="brand" onclick={() => go('photos')} aria-label="Lumora home">
+			<Logo size={34} />
+			<span>Lumora</span>
+		</button>
+
+		<nav aria-label="Workspace">
+			<button class:active={tab === 'photos'} aria-current={tab === 'photos' ? 'page' : undefined} onclick={() => go('photos')}>Library</button>
+			<button class:active={inAtelier} aria-current={inAtelier ? 'page' : undefined} onclick={() => !inAtelier && go('looks')}>Atelier</button>
+			<button class:active={tab === 'styles'} aria-current={tab === 'styles' ? 'page' : undefined} onclick={() => go('styles')}>Style models</button>
 		</nav>
-		<div class="setup">
-			<div class="setup-label">Setup</div>
-			<button class:active={tab === 'styles'} onclick={() => go('styles')}>
-				<span>Styles</span>
-				<small>{styleName}</small>
-			</button>
-			<button class:active={tab === 'connect'} onclick={() => go('connect')}>
-				<span class="conn">
-					<span class="dot" class:on={lr.connected} class:warn={!lr.connected && lr.plugin_installed}></span>
-					Lightroom
-				</span>
-				<small>
-					{lr.connected ? 'Connected' : lr.plugin_installed ? 'Waiting for plug-in' : 'Plugin not installed'}
-				</small>
-			</button>
-		</div>
-	</aside>
+
+		<button class="connection" class:active={tab === 'connect'} onclick={() => go('connect')} aria-current={tab === 'connect' ? 'page' : undefined}>
+			<span class="dot" class:on={lr.connected} class:warn={!lr.connected && lr.plugin_installed}></span>
+			<span>Lightroom <small>{connection}</small></span>
+		</button>
+	</header>
 
 	<main>
-		<!-- Photos and Review stay mounted so filters, exclusions and a running
-		     job survive moving between steps. -->
 		<div class="keep" class:hidden={tab !== 'photos'}>
 			<PhotosTab {lr} bind:chosen {go} />
 		</div>
-		<div class="keep" class:hidden={tab !== 'edit'}>
-			<EditTab {config} {styles} {lr} {chosen} {shortcut} {go} />
-		</div>
-		{#if tab === 'looks' || tab === 'retouch'}
-			<div class="stepwrap">
-				<div class="stepbody">
-					{#if tab === 'looks'}
-						<LooksTab {config} {save} {chosen} {lr} />
-					{:else}
-						<RetouchTab {config} {styles} {save} />
-					{/if}
-				</div>
-				<div class="stepnav">
-					<button class="btn ghost" onclick={() => go(STEPS[stepIndex - 1])}>← {STEP_LABELS[STEPS[stepIndex - 1]]}</button>
-					<button class="btn primary" onclick={() => go(STEPS[stepIndex + 1])}>
-						Next: {STEP_LABELS[STEPS[stepIndex + 1]]} →
-					</button>
-				</div>
+		<section class="atelier" class:hidden={!inAtelier} aria-label="Atelier">
+			<div class="workbar">
+				<nav aria-label="Atelier tools">
+					{#each ATELIER as tool}
+						<button class:active={tab === tool.id} aria-current={tab === tool.id ? 'page' : undefined} onclick={() => go(tool.id)}>{tool.label}</button>
+					{/each}
+				</nav>
+				<span class="selection">{chosen.length || lr.selected.length} selected</span>
 			</div>
-		{:else if tab === 'styles'}
+			<div class="workarea">
+				{#if openedHandoff}
+					<div class="keep" class:hidden={tab !== 'edit'}>
+						<EditTab {config} {styles} {lr} {chosen} {shortcut} {go} />
+					</div>
+				{/if}
+				{#if tab === 'looks'}
+					<LooksTab {config} {save} {chosen} {lr} />
+				{:else if tab === 'retouch'}
+					<RetouchTab {config} {styles} {save} />
+				{/if}
+			</div>
+		</section>
+		{#if tab === 'styles'}
 			<StylesTab {config} {styles} {save} {refresh} />
 		{:else if tab === 'connect'}
 			<ConnectTab {lr} />
@@ -143,130 +123,59 @@
 </div>
 
 <style>
-	.keep {
-		height: 100%;
-	}
-	.keep.hidden {
-		display: none;
-	}
-	.app {
+	.workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+	.topbar {
 		display: grid;
-		grid-template-columns: 232px 1fr;
-		height: 100vh;
-	}
-	aside {
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		align-items: center;
+		min-height: 68px;
+		padding: 0 var(--gutter);
 		background: var(--panel);
-		border-right: 1px solid var(--line);
-		display: flex;
-		flex-direction: column;
-		padding: 20px 14px;
-		gap: 24px;
+		border-bottom: 1px solid var(--line);
 	}
-	.brand {
-		display: flex;
-		gap: 10px;
+	.brand { display: inline-flex; gap: 12px; align-items: center; padding: 0; justify-self: start; }
+	.brand span { font-family: var(--display-font); font-size: 30px; letter-spacing: -0.07em; line-height: 1; }
+	nav { display: flex; align-items: stretch; white-space: nowrap; }
+	.topbar nav { align-self: stretch; gap: 6px; }
+	nav button { color: var(--muted); font-weight: 600; }
+	.topbar nav button { padding: 0 18px; border-bottom: 2px solid transparent; }
+	nav button:hover, nav button.active { color: var(--text); }
+	.topbar nav button.active { border-bottom-color: var(--accent); }
+	.connection {
+		display: inline-flex;
+		gap: 9px;
 		align-items: center;
-		padding: 0 6px;
-	}
-	.brand h1 {
-		font-size: 19px;
-	}
-	nav,
-	.setup {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	nav button,
-	.setup button {
-		text-align: left;
-		padding: 10px 12px;
-		border-radius: 10px;
-		display: flex;
-		flex-direction: column;
-		transition: background 0.12s;
-	}
-	nav button:hover,
-	.setup button:hover {
-		background: var(--card);
-	}
-	nav button.active,
-	.setup button.active {
-		background: var(--card);
-		box-shadow: inset 3px 0 0 var(--beak);
-	}
-	small {
-		color: var(--muted);
-		font-size: 12px;
-	}
-	.step {
-		flex-direction: row !important;
-		align-items: center;
-		gap: 12px;
-	}
-	.num {
-		flex: none;
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		display: grid;
-		place-items: center;
-		font-size: 12px;
-		font-weight: 650;
-		border: 1.5px solid var(--line);
-		color: var(--muted);
-	}
-	.step.active .num {
-		border-color: var(--beak);
-		background: var(--beak);
-		color: #1a1208;
-	}
-	.text {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-	}
-	.text small {
+		justify-self: end;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		padding: 6px 10px;
 		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		font-size: 13px;
 	}
-	.setup {
-		margin-top: auto;
-		padding-top: 12px;
-		border-top: 1px solid var(--line);
-	}
-	.setup-label {
-		font-size: 11px;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--muted);
-		padding: 0 12px 4px;
-	}
-	.conn {
+	.connection:hover, .connection.active { background: var(--card); border-color: var(--accent); }
+	.connection small { margin-left: 5px; font-size: 11px; color: var(--muted); }
+	main { overflow: auto; min-width: 0; }
+	.keep, .atelier { height: 100%; }
+	.hidden { display: none !important; }
+	.atelier { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+	.workbar {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-	}
-	.stepwrap {
-		height: 100%;
-		display: flex;
-		flex-direction: column;
-	}
-	.stepbody {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
-	}
-	.stepnav {
-		display: flex;
 		justify-content: space-between;
-		padding: 12px 32px 20px;
-		border-top: 1px solid var(--line);
+		gap: 16px;
+		padding: 9px var(--gutter);
 		background: var(--bg);
+		border-bottom: 1px solid var(--line);
 	}
-	main {
-		overflow: auto;
-		min-width: 0;
+	.workbar nav { gap: 5px; }
+	.workbar nav button { padding: 6px 12px; border-radius: 5px; }
+	.workbar nav button.active { background: var(--accent-surface); color: var(--accent); }
+	.selection { font-size: 12px; color: var(--muted); white-space: nowrap; }
+	.workarea { overflow: auto; min-height: 0; min-width: 0; }
+	@media (max-width: 680px) {
+		.topbar { grid-template-columns: 1fr auto; row-gap: 6px; padding-top: 10px; }
+		.topbar nav { grid-row: 2; grid-column: 1 / -1; overflow-x: auto; }
+		.topbar nav button { padding: 9px 12px; }
+		.connection small { display: none; }
 	}
 </style>
