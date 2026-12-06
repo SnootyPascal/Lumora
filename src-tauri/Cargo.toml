@@ -2,7 +2,7 @@
 name = "lumora"
 version = "0.1.0"
 description = "Local AI Photography Studio"
-authors = ["Joe Malott"]
+authors = ["Lumora contributors"]
 edition = "2024"
 default-run = "lumora"
 
