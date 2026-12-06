@@ -20,8 +20,8 @@ pub struct CatalogPhoto {
     pub label: Option<String>,
     /// Folder path relative to its root, e.g. "Main Cam/".
     pub folder: String,
-    /// Tagged with the "Retoucan" keyword, i.e. already edited by Retoucan.
-    pub retoucan: bool,
+    /// Tagged with the "Lumora" keyword, i.e. already edited by Lumora.
+    pub lumora: bool,
     /// Parsed develop settings; `Value::Null` when the photo has none.
     pub settings: Value,
 }
@@ -51,7 +51,7 @@ pub fn photos(catalog: &Path) -> Result<Vec<CatalogPhoto>> {
                 NULLIF(i.colorLabels, ''),
                 EXISTS (SELECT 1 FROM AgLibraryKeywordImage ki
                         JOIN AgLibraryKeyword k ON k.id_local = ki.tag
-                        WHERE ki.image = i.id_local AND k.name = 'Retoucan')
+                        WHERE ki.image = i.id_local AND k.name = 'Lumora')
          FROM Adobe_images i
          JOIN AgLibraryFile f ON f.id_local = i.rootFile
          JOIN AgLibraryFolder fo ON fo.id_local = f.folder
@@ -78,7 +78,7 @@ pub fn photos(catalog: &Path) -> Result<Vec<CatalogPhoto>> {
 
     let mut out = Vec::new();
     for row in rows {
-        let (id, abs, rel, folder, base, ext, pick, rating, capture, text, label, retoucan) = row?;
+        let (id, abs, rel, folder, base, ext, pick, rating, capture, text, label, lumora) = row?;
         let folder = folder.unwrap_or_default();
         let file = format!("{base}.{ext}");
         // Prefer the absolute root; fall back to the catalog-relative one,
@@ -109,7 +109,7 @@ pub fn photos(catalog: &Path) -> Result<Vec<CatalogPhoto>> {
             capture_time: capture,
             label,
             folder: folder.clone(),
-            retoucan,
+            lumora,
             settings,
         });
     }

@@ -51,7 +51,11 @@ pub fn target(settings: &Value, s: &Slider) -> Option<f32> {
     let v = settings.get(s.key).and_then(|v| v.as_f64()).map(|v| v as f32);
     let v = if is_wb(s.key) { v? } else { v.unwrap_or(s.default) };
     let v = undo_preset_amount(settings, s.key, v)?;
-    // Temperature is perceptually logarithmic; learn it in mireds.
+    if !v.is_finite() || (s.key == "Temperature" && v <= 0.0) {
+        return None;
+    }
+    let v = v.clamp(s.min, s.max);
+    // Learn temperature in reciprocal megakelvin (mireds).
     Some(if s.key == "Temperature" { 1e6 / v } else { v })
 }
 
@@ -65,7 +69,7 @@ fn undo_preset_amount(settings: &Value, key: &str, stored: f32) -> Option<f32> {
         return Some(stored);
     };
     let amount = preset.get("Amount").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-    if amount > 0.95 {
+    if !(0.0..=0.95).contains(&amount) || !pv.is_finite() {
         return None;
     }
     Some((stored - amount * pv as f32) / (1.0 - amount))
@@ -113,7 +117,9 @@ const K: usize = 7;
 const RIDGE_LAMBDA: f32 = 8.0;
 
 fn standardize(x: &[f32], mean: &[f32], std: &[f32]) -> Vec<f32> {
-    x.iter().zip(mean).zip(std).map(|((v, m), s)| (v - m) / s).collect()
+    x.iter().zip(mean).zip(std).map(|((v, m), s)| {
+        ((f64::from(*v) - f64::from(*m)) / f64::from(*s)) as f32
+    }).collect()
 }
 
 fn dist2(a: &[f32], b: &[f32]) -> f32 {
@@ -131,14 +137,14 @@ fn knn(query: &[f32], feats: &[Vec<f32>], rows: &[usize], targets: &[f32], skip:
     if k == 0 {
         return 0.0;
     }
-    d.select_nth_unstable_by(k - 1, |a, b| a.0.partial_cmp(&b.0).unwrap());
+    d.select_nth_unstable_by(k - 1, |a, b| a.0.total_cmp(&b.0));
     let (mut num, mut den) = (0.0, 0.0);
     for (dd, t) in &d[..k] {
         let w = 1.0 / (dd.sqrt() + 0.5);
         num += w * t;
         den += w;
     }
-    num / den
+    if den.is_finite() && den > 0.0 { num / den } else { 0.0 }
 }
 
 /// Solve (XᵀX + λI) w = Xᵀy with Gaussian elimination. Bias is unpenalized.
@@ -159,10 +165,10 @@ fn ridge_fit(xs: &[&[f32]], ys: &[f32]) -> Vec<f32> {
     }
     a[d - 1][d - 1] += 1e-6;
     for c in 0..d {
-        let p = (c..d).max_by(|&i, &j| a[i][c].abs().partial_cmp(&a[j][c].abs()).unwrap()).unwrap();
+        let p = (c..d).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap_or(c);
         a.swap(c, p);
         let piv = a[c][c];
-        if piv.abs() < 1e-12 {
+        if !piv.is_finite() || piv.abs() < 1e-12 {
             continue;
         }
         for j in c..=d {
@@ -192,20 +198,22 @@ pub struct Sample {
 }
 
 pub fn train(name: &str, samples: &[Sample]) -> StyleModel {
-    let n = samples.len().max(1);
-    let mut mean = vec![0f32; features::LEN];
-    for s in samples {
+    let samples: Vec<&Sample> = samples.iter().filter(|s| s.features.iter().all(|v| v.is_finite())).collect();
+    let n = samples.len().max(1) as f64;
+    let mut mean = vec![0f64; features::LEN];
+    for s in &samples {
         for (m, v) in mean.iter_mut().zip(s.features.iter()) {
-            *m += v / n as f32;
+            *m += f64::from(*v) / n;
         }
     }
-    let mut std = vec![0f32; features::LEN];
-    for s in samples {
+    let mut std = vec![0f64; features::LEN];
+    for s in &samples {
         for ((sd, v), m) in std.iter_mut().zip(s.features.iter()).zip(&mean) {
-            *sd += (v - m).powi(2) / n as f32;
+            *sd += (f64::from(*v) - m).powi(2) / n;
         }
     }
-    let std: Vec<f32> = std.iter().map(|v| v.sqrt().max(1e-3)).collect();
+    let std: Vec<f32> = std.iter().map(|v| v.sqrt().clamp(1e-3, f64::from(f32::MAX)) as f32).collect();
+    let mean: Vec<f32> = mean.iter().map(|v| *v as f32).collect();
     let feats: Vec<Vec<f32>> = samples.iter().map(|s| standardize(&s.features, &mean, &std)).collect();
 
     let sliders = SLIDERS
@@ -229,7 +237,7 @@ pub fn train(name: &str, samples: &[Sample]) -> StyleModel {
         feats,
         sliders,
         retouch: crate::presets::learn_retouch(&samples.iter().map(|s| &s.settings).collect::<Vec<_>>()),
-        wb_fit: fit_wb(samples),
+        wb_fit: fit_wb(&samples),
         source_catalog: String::new(),
         created: String::new(),
     }
@@ -302,6 +310,29 @@ fn fit_slider(sl: &Slider, feats: &[Vec<f32>], rows: Vec<usize>, targets: Vec<f3
 }
 
 impl StyleModel {
+    pub fn is_compatible(&self) -> bool {
+        let finite_vector = |v: &[f32], len| v.len() == len && v.iter().all(|n| n.is_finite());
+        self.version == 1
+            && self.photo_count == self.feats.len()
+            && !self.feats.is_empty()
+            && finite_vector(&self.feat_mean, features::LEN)
+            && finite_vector(&self.feat_std, features::LEN)
+            && self.feat_std.iter().all(|s| *s > 0.0)
+            && self.feats.iter().all(|v| finite_vector(v, features::LEN))
+            && (self.wb_fit.is_empty() || finite_vector(&self.wb_fit, 6))
+            && self.sliders.len() == SLIDERS.len()
+            && self.sliders.iter().zip(SLIDERS).all(|(sm, slider)| {
+                sm.key == slider.key
+                    && finite_vector(&sm.targets, sm.rows.len())
+                    && sm.rows.iter().all(|i| *i < self.feats.len())
+                    && finite_vector(&sm.ridge, features::LEN + 1)
+                    && (0.0..=1.0).contains(&sm.knn_weight)
+                    && sm.mean.is_finite()
+                    && sm.cv_mae.is_finite()
+                    && sm.baseline_mae.is_finite()
+            })
+    }
+
     /// Predict Lightroom develop settings (real units, clamped to range).
     pub fn predict(&self, raw_features: &[f32; features::LEN]) -> serde_json::Map<String, Value> {
         let x = standardize(raw_features, &self.feat_mean, &self.feat_std);
@@ -317,6 +348,9 @@ impl StyleModel {
                 let r = ridge_predict(&sm.ridge, &x);
                 sm.knn_weight * k + (1.0 - sm.knn_weight) * r
             };
+            if !v.is_finite() {
+                continue;
+            }
             let v = if sl.key == "Temperature" { 1e6 / v.max(20.0) } else { v };
             let v = v.clamp(sl.min, sl.max);
             // Lightroom's own precision: exposure to 0.01, the rest whole numbers.
@@ -335,7 +369,7 @@ const WB_RG: usize = features::LEN - 2;
 const WB_BG: usize = features::LEN - 1;
 
 /// Least squares `target = a + b*wb_rg + c*wb_bg` for mireds then tint.
-fn fit_wb(samples: &[Sample]) -> Vec<f32> {
+fn fit_wb(samples: &[&Sample]) -> Vec<f32> {
     let mut out = Vec::new();
     for key in ["Temperature", "Tint"] {
         let sl = SLIDERS.iter().find(|s| s.key == key).unwrap();
@@ -359,9 +393,12 @@ fn fit_wb(samples: &[Sample]) -> Vec<f32> {
             a[i][i] += 1e-6;
         }
         for c in 0..3 {
-            let p = (c..3).max_by(|&i, &j| a[i][c].abs().partial_cmp(&a[j][c].abs()).unwrap()).unwrap();
+            let p = (c..3).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap_or(c);
             a.swap(c, p);
             let piv = a[c][c];
+            if !piv.is_finite() || piv.abs() < 1e-12 {
+                return vec![];
+            }
             for j in c..4 {
                 a[c][j] /= piv;
             }
@@ -376,7 +413,7 @@ fn fit_wb(samples: &[Sample]) -> Vec<f32> {
         }
         out.extend((0..3).map(|i| a[i][3] as f32));
     }
-    out
+    if out.iter().all(|v| v.is_finite()) { out } else { vec![] }
 }
 
 impl StyleModel {
@@ -393,5 +430,37 @@ impl StyleModel {
         let tint = predicted.get("Tint").and_then(Value::as_f64).map(|t| t as f32);
         // Lower mireds = higher Kelvin setting = warmer rendering.
         (mired.map(|m| typical_mired - m).unwrap_or(0.0), tint.map(|t| t - typical_tint).unwrap_or(0.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_temperature_and_preset_amount_are_excluded() {
+        let temperature = SLIDERS.iter().find(|slider| slider.key == "Temperature").unwrap();
+        assert_eq!(target(&json!({"WhiteBalance": "Custom", "Temperature": 0}), temperature), None);
+        let invalid = json!({"Exposure2012": 1, "Preset": {"Amount": -2, "Parameters": {"Exposure2012": 2}}});
+        assert_eq!(target(&invalid, &SLIDERS[0]), None);
+        assert_eq!(target(&json!({"Exposure2012": 1e100}), &SLIDERS[0]), None);
+    }
+
+    #[test]
+    fn training_round_trips_with_invalid_features_among_794_samples() {
+        let samples: Vec<Sample> = (0..794).map(|i| {
+            let mut features = [0.0; features::LEN];
+            features[0] = i as f32 / 794.0;
+            if i == 720 { features[12] = f32::NEG_INFINITY; }
+            Sample { features, settings: json!({"Exposure2012": f64::from(features[0]) * -3.0}) }
+        }).collect();
+        let model = train("Regression", &samples);
+        assert_eq!(model.photo_count, 793);
+        assert!(model.is_compatible());
+        let bytes = serde_json::to_vec(&model).unwrap();
+        let restored: StyleModel = serde_json::from_slice(&bytes).unwrap();
+        assert!(restored.is_compatible());
+        assert!(restored.predict(&samples[0].features)["Exposure2012"].is_number());
     }
 }

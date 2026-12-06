@@ -1,5 +1,5 @@
 //! Lightroom / Camera Raw develop presets (.xmp): find and read the user's
-//! presets, and write Retoucan's own retouch presets with AI masks.
+//! presets, and write Lumora's own retouch presets with AI masks.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -181,7 +181,7 @@ pub struct Retouch {
     /// (MaskSubType, MaskSubCategoryID, MaskName). Subtype 1 = subject,
     /// 2 = sky, 3 = a person part, 0 + category 22 = background.
     pub masks: &'static [(u8, Option<u8>, &'static str)],
-    /// Retoucan's own default local adjustments, in Lightroom's stored units
+    /// Lumora's own default local adjustments, in Lightroom's stored units
     /// (-1..1; x100 for the slider value). Deliberately subtle.
     pub defaults: &'static [(&'static str, f64)],
     /// Substrings of Imagen/Lightroom correction names to learn values from.
@@ -234,7 +234,7 @@ pub const RETOUCH: &[Retouch] = &[
 ];
 
 /// Average the local adjustments of every mask group whose name matches a
-/// retouch's `learn_from`, so Retoucan reuses the photographer's (or
+/// retouch's `learn_from`, so Lumora reuses the photographer's (or
 /// Imagen's) actual numbers instead of our defaults.
 pub fn learn_retouch(settings: &[&Value]) -> BTreeMap<String, BTreeMap<String, f64>> {
     let mut sums: BTreeMap<String, (BTreeMap<String, f64>, usize)> = BTreeMap::new();
@@ -271,22 +271,22 @@ pub fn learn_retouch(settings: &[&Value]) -> BTreeMap<String, BTreeMap<String, f
 pub fn retouch_uuid(id: &str) -> String {
     // Stable per retouch so re-installing replaces rather than duplicates.
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in format!("retoucan-retouch-{id}").bytes() {
+    for b in format!("lumora-retouch-{id}").bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
     format!("{:016X}{:016X}", h, h.rotate_left(29) ^ 0x5245_544F_5543_414E)
 }
 
-/// Write one adaptive preset per retouch into `<settings>/Retoucan/`.
+/// Write one adaptive preset per retouch into `<settings>/Lumora/`.
 pub fn write_retouch_presets(values: &BTreeMap<String, BTreeMap<String, f64>>) -> Result<PathBuf> {
-    let dir = settings_dir().ok_or_else(|| anyhow::anyhow!("no settings folder"))?.join("Retoucan");
+    let dir = settings_dir().ok_or_else(|| anyhow::anyhow!("no settings folder"))?.join("Lumora");
     std::fs::create_dir_all(&dir)?;
     for (n, r) in RETOUCH.iter().enumerate() {
         let locals: BTreeMap<String, f64> = values
             .get(r.id)
             .cloned()
             .unwrap_or_else(|| r.defaults.iter().map(|(k, v)| (k.to_string(), *v)).collect());
-        std::fs::write(dir.join(format!("Retoucan - {}.xmp", r.label)), retouch_xmp(r, &locals, n))?;
+        std::fs::write(dir.join(format!("Lumora - {}.xmp", r.label)), retouch_xmp(r, &locals, n))?;
     }
     Ok(dir)
 }
@@ -307,7 +307,7 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
         })
         .collect();
     format!(
-        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Retoucan">
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Lumora">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
@@ -323,7 +323,7 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
    crs:SupportsOutputReferred="True"
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
-   crs:Copyright="Retoucan (MIT)"
+   crs:Copyright="Joe Malott and Lumora contributors (MIT)"
    crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:CompatibleVersion="251658240"
@@ -331,7 +331,7 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
    crs:HasSettings="True">
    <crs:Name>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Retoucan - {label}</rdf:li>
+     <rdf:li xml:lang="x-default">Lumora - {label}</rdf:li>
     </rdf:Alt>
    </crs:Name>
    <crs:ShortName>
@@ -341,12 +341,12 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
    </crs:ShortName>
    <crs:SortName>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Retoucan {sort:02}</rdf:li>
+     <rdf:li xml:lang="x-default">Lumora {sort:02}</rdf:li>
     </rdf:Alt>
    </crs:SortName>
    <crs:Group>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Retoucan</rdf:li>
+     <rdf:li xml:lang="x-default">Lumora</rdf:li>
     </rdf:Alt>
    </crs:Group>
    <crs:MaskGroupBasedCorrections>
@@ -356,7 +356,7 @@ fn retouch_xmp(r: &Retouch, locals: &BTreeMap<String, f64>, sort: usize) -> Stri
        crs:What="Correction"
        crs:CorrectionAmount="1"
        crs:CorrectionActive="true"
-       crs:CorrectionName="Retoucan {label}"
+       crs:CorrectionName="Lumora {label}"
        crs:CorrectionSyncID="{sync}"
 {local_attrs}      >
       <crs:CorrectionMasks>

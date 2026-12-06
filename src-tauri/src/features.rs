@@ -111,11 +111,11 @@ pub fn extract(img: &RgbImage, info: &ShotInfo) -> [f32; LEN] {
     let lum_mean = lums.iter().sum::<f32>() / n;
     let lum_std = (lums.iter().map(|l| (l - lum_mean).powi(2)).sum::<f32>() / n).sqrt();
     let mut sorted = lums.clone();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let pct = |p: f32| sorted[((sorted.len() - 1) as f32 * p) as usize];
-    sats.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sorted.sort_by(f32::total_cmp);
+    let pct = |p: f32| sorted.get((sorted.len().saturating_sub(1) as f32 * p) as usize).copied().unwrap_or(0.0);
+    sats.sort_by(f32::total_cmp);
     let sat_mean = sats.iter().sum::<f32>() / n;
-    let sat_p90 = sats[((sats.len() - 1) as f32 * 0.9) as usize];
+    let sat_p90 = sats.get((sats.len().saturating_sub(1) as f32 * 0.9) as usize).copied().unwrap_or(0.0);
 
     // Log channel ratios: 0 means neutral. Fall back to the global ratio
     // when a region is empty so the feature still means something.
@@ -132,13 +132,22 @@ pub fn extract(img: &RgbImage, info: &ShotInfo) -> [f32; LEN] {
     };
     let avg = |s: f64, c: f64| if c > 0.0 { (s / c) as f32 } else { lum_mean };
 
-    let log_iso = info.iso.map(|v| (v / 100.0).log2() as f32).unwrap_or(1.0);
-    let log_shutter = info.exposure_time.map(|v| v.log2() as f32).unwrap_or(-7.0);
-    let fnum = info.fnumber.unwrap_or(4.0) as f32;
+    // Cameras can record zero as a placeholder for missing EXIF values.
+    let positive = |value: Option<f64>| value.filter(|v| v.is_finite() && *v > 0.0);
+    let finite = |value: f64, fallback: f32| {
+        let value = value as f32;
+        if value.is_finite() { value } else { fallback }
+    };
+    let iso = positive(info.iso);
+    let shutter = positive(info.exposure_time);
+    let aperture = positive(info.fnumber);
+    let log_iso = iso.map(|v| (v.log2() - 100f64.log2()) as f32).unwrap_or(1.0);
+    let log_shutter = shutter.map(|v| v.log2() as f32).unwrap_or(-7.0);
+    let fnum = finite(aperture.unwrap_or(4.0), 4.0);
     // Scene brightness from the camera's settings (EV at ISO 100). Tells a
     // dim reception apart from a dark-toned photo of a bright scene.
-    let ev100 = match (info.fnumber, info.exposure_time, info.iso) {
-        (Some(f), Some(t), Some(iso)) if t > 0.0 && iso > 0.0 => ((f * f / t).log2() - (iso / 100.0).log2()) as f32,
+    let ev100 = match (aperture, shutter, iso) {
+        (Some(f), Some(_), Some(_)) => (2.0 * f.log2()) as f32 - log_shutter - log_iso,
         _ => 8.0,
     };
 
@@ -150,8 +159,31 @@ pub fn extract(img: &RgbImage, info: &ShotInfo) -> [f32; LEN] {
         avg(center, center_n), avg(edge, edge_n), avg(top, top_n), if top_n > 0.0 { ratio(top_b, top_g) } else { bg_all },
         lc as f32,
         log_iso, log_shutter, fnum, if info.flash_fired { 1.0 } else { 0.0 },
-        info.exposure_bias.unwrap_or(0.0) as f32, w as f32 / h.max(1) as f32, ev100,
-        info.focal_length.map(|f| (f as f32).ln()).unwrap_or(3.9),
-        info.wb_rg.unwrap_or(0.7) as f32, info.wb_bg.unwrap_or(0.4) as f32,
+        finite(info.exposure_bias.unwrap_or(0.0), 0.0), w as f32 / h.max(1) as f32, ev100,
+        positive(info.focal_length).map(|f| f.ln() as f32).unwrap_or(3.9),
+        finite(info.wb_rg.unwrap_or(0.7), 0.7), finite(info.wb_bg.unwrap_or(0.4), 0.4),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_and_nonfinite_metadata_use_finite_defaults() {
+        let photo = RgbImage::from_pixel(8, 8, image::Rgb([124, 98, 145]));
+        let expected = extract(&photo, &ShotInfo::default());
+        let values = extract(&photo, &ShotInfo {
+            iso: Some(0.0),
+            exposure_time: Some(0.0),
+            fnumber: Some(-1.0),
+            focal_length: Some(0.0),
+            exposure_bias: Some(f64::INFINITY),
+            wb_rg: Some(f64::NAN),
+            wb_bg: Some(f64::MAX),
+            ..ShotInfo::default()
+        });
+        assert_eq!(values, expected);
+        assert!(extract(&RgbImage::new(0, 0), &ShotInfo::default()).iter().all(|v| v.is_finite()));
+    }
 }

@@ -1,10 +1,11 @@
-"""Generate Retoucan's starter looks as Lightroom develop presets (.xmp).
+"""Generate Lumora's starter looks as Lightroom develop presets (.xmp).
 
-These are original settings written for Retoucan and released under the
+These settings originated in Retoucan and are distributed under the
 project's MIT license. Run: python3 scripts/make_looks.py
 """
 import hashlib
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 LOOKS = {
     "Golden Film": dict(
@@ -165,7 +166,7 @@ LOOKS = {
 
 
 def uuid(name):
-    return hashlib.md5(f"retoucan-look-{name}".encode()).hexdigest().upper()
+    return hashlib.md5(f"lumora-look-{name}".encode()).hexdigest().upper()
 
 
 def fmt(v):
@@ -187,9 +188,9 @@ def xmp(name, params, sort):
         lis = "".join(f"     <rdf:li>{x}, {y}</rdf:li>\n" for x, y in curve)
         curve_xml = f"   <crs:ToneCurvePV2012>\n    <rdf:Seq>\n{lis}    </rdf:Seq>\n   </crs:ToneCurvePV2012>\n"
     alt = lambda tag, text: (
-        f"   <crs:{tag}>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{text}</rdf:li>\n    </rdf:Alt>\n   </crs:{tag}>\n"
+        f"   <crs:{tag}>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{escape(text)}</rdf:li>\n    </rdf:Alt>\n   </crs:{tag}>\n"
     )
-    return f"""<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Retoucan">
+    return f"""<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Lumora">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
@@ -205,12 +206,12 @@ def xmp(name, params, sort):
    crs:SupportsOutputReferred="True"
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
-   crs:Copyright="Retoucan (MIT)"
+   crs:Copyright="Joe Malott and Lumora contributors (MIT)"
    crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:ProcessVersion="11.0"
 {attrs}   crs:HasSettings="True">
-{alt("Name", name)}{alt("ShortName", name)}{alt("SortName", f"Retoucan Look {sort:02}")}{alt("Group", "Retoucan Looks")}{curve_xml}  </rdf:Description>
+{alt("Name", name)}{alt("ShortName", name)}{alt("SortName", f"Lumora Look {sort:02}")}{alt("Group", "Lumora Looks")}{curve_xml}  </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
 """

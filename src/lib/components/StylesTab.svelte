@@ -52,6 +52,20 @@
 		}
 	}
 
+	async function importStyle() {
+		error = null;
+		try {
+			const path = await open({ title: 'Import a Lumora or Retoucan model',
+				filters: [{ name: 'Style model', extensions: ['json'] }] });
+			if (typeof path !== 'string') return;
+			const model = await api.importStyle(path);
+			await refresh();
+			if (!config.style) await save({ ...config, style: model.id });
+		} catch (e) {
+			error = String(e);
+		}
+	}
+
 	async function remove(s: StyleSummary) {
 		await api.deleteStyle(s.id);
 		if (config.style === s.id) await save({ ...config, style: null });
@@ -80,7 +94,7 @@
 	<header>
 		<h2>Styles</h2>
 		<p class="muted">
-			A style is what Retoucan learns from photos you've already edited: how you set exposure, white balance and tone for
+			A style is what Lumora learns from photos you've already edited: how you set exposure, white balance and tone for
 			different kinds of light. Point it at any edited Lightroom catalog. It only reads; nothing in the catalog changes.
 		</p>
 	</header>
@@ -96,6 +110,7 @@
 				{training ? 'Learning…' : 'Learn style'}
 			</button>
 		</div>
+		<button class="btn" onclick={importStyle} disabled={training}>Import model…</button>
 		{#if training && progress}
 			<div class="progress">
 				<div class="bar"><div style:width="{progress.total ? (progress.done / progress.total) * 100 : 5}%"></div></div>

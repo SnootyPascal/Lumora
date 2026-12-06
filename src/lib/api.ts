@@ -18,7 +18,7 @@ export type LookSummary = {
 	kind: string;
 	path: string;
 	has_table: boolean;
-	/** A starter look Retoucan installed, not one found in Lightroom. */
+	/** A starter look Lumora installed, not one found in Lightroom. */
 	builtin: boolean;
 };
 export type LightroomState = {
@@ -30,9 +30,11 @@ export type LightroomState = {
 };
 export type JobStatus = {
 	id: string;
-	state: 'waiting' | 'done' | 'missing';
+	state: 'waiting' | 'running' | 'done' | 'missing' | 'failed' | 'canceled';
 	applied: number | null;
 	skipped: number | null;
+	failed: number | null;
+	applied_paths: string[] | null;
 	message: string | null;
 	/** While Lightroom works: "Applying edits" or "Detecting masks". */
 	stage: string | null;
@@ -56,7 +58,7 @@ export type CatalogPhoto = {
 	label: string | null;
 	capture_time: string | null;
 	exists: boolean;
-	retoucan: boolean;
+	lumora: boolean;
 };
 export type RetouchOption = { id: string; label: string };
 export type Progress = { stage: string; done: number; total: number };
@@ -65,6 +67,7 @@ export const api = {
 	getConfig: () => invoke<Config>('get_config'),
 	saveConfig: (config: Config) => invoke<void>('save_config', { config }),
 	listStyles: () => invoke<StyleSummary[]>('list_styles'),
+	importStyle: (path: string) => invoke<StyleSummary>('import_style', { path }),
 	deleteStyle: (id: string) => invoke<void>('delete_style', { id }),
 	trainStyle: (catalog: string, name: string) => invoke<StyleSummary>('train_style', { catalog, name }),
 	listLooks: () => invoke<LookSummary[]>('list_looks'),

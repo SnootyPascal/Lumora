@@ -3,12 +3,12 @@
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(result) = retoucan_lib::cli::run(&args) {
+    if let Some(result) = lumora_lib::cli::run(&args) {
         if let Err(e) = result {
-            eprintln!("retoucan: {e:#}");
+            eprintln!("lumora: {e:#}");
             std::process::exit(1);
         }
         return;
     }
-    retoucan_lib::run()
+    lumora_lib::run()
 }

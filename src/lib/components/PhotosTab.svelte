@@ -41,7 +41,7 @@
 		0: photos.filter((p) => p.pick === 0).length,
 		[-1]: photos.filter((p) => p.pick === -1).length
 	} as Record<number, number>);
-	let edited = $derived(photos.filter((p) => p.retoucan).length);
+	let edited = $derived(photos.filter((p) => p.lumora).length);
 
 	let matches = $derived(
 		photos.filter(
@@ -51,7 +51,7 @@
 				p.rating >= minRating &&
 				(labels.size === 0 || (p.label !== null && labels.has(p.label))) &&
 				(folders.size === 0 || folders.has(p.folder)) &&
-				!(skipEdited && p.retoucan)
+				!(skipEdited && p.lumora)
 		)
 	);
 
@@ -117,9 +117,9 @@
 			<p class="muted">
 				{#if catalog}
 					{fileName(catalog)} · {photos.length} photos. Cull in Lightroom with flags, stars or color labels, then pick which
-					ones Retoucan edits.
+					ones Lumora edits.
 				{:else}
-					Open your catalog in Lightroom Classic. Retoucan reads your flags, stars and color labels from it.
+					Open your catalog in Lightroom Classic. Lumora reads your flags, stars and color labels from it.
 				{/if}
 			</p>
 		</div>
@@ -171,7 +171,7 @@
 			{#if edited}
 				<label class="group check">
 					<input type="checkbox" bind:checked={skipEdited} />
-					<span>Skip {edited} photo{edited === 1 ? '' : 's'} Retoucan already edited</span>
+					<span>Skip {edited} photo{edited === 1 ? '' : 's'} Lumora already edited</span>
 				</label>
 			{/if}
 		</div>

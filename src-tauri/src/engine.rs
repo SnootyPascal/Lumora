@@ -1,8 +1,8 @@
-//! Everything Retoucan can do, in one place. The desktop UI, the command
+//! Everything Lumora can do, in one place. The desktop UI, the command
 //! line, and the MCP server are thin wrappers around these functions.
 //!
-//! Lightroom stays the only writer of its catalog: Retoucan drops edit jobs
-//! into a bridge folder and the Retoucan Lightroom plugin applies them.
+//! Lightroom stays the only writer of its catalog: Lumora drops edit jobs
+//! into a bridge folder and the Lumora Lightroom plugin applies them.
 
 use anyhow::{anyhow, bail, Context, Result};
 use rayon::prelude::*;
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{catalog, features, presets, raw, style};
 
-pub const APP_ID: &str = "com.joemalott.retoucan";
+pub const APP_ID: &str = "studio.lumora.photo";
 
 pub fn app_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_ID)
@@ -113,9 +113,10 @@ pub fn list_styles() -> Vec<StyleSummary> {
         .flatten()
         .filter_map(|e| {
             let p = e.path();
+            if p.extension()?.to_str()? != "json" { return None; }
             let id = p.file_stem()?.to_str()?.to_string();
             let m: style::StyleModel = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
-            Some(summarize(&id, &m))
+            m.is_compatible().then(|| summarize(&id, &m))
         })
         .collect();
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -125,7 +126,39 @@ pub fn list_styles() -> Vec<StyleSummary> {
 pub fn load_style(id: &str) -> Result<style::StyleModel> {
     let p = styles_dir().join(format!("{}.json", slug(id)));
     let bytes = std::fs::read(&p).with_context(|| format!("style \"{id}\" not found"))?;
-    Ok(serde_json::from_slice(&bytes)?)
+    parse_style(&bytes)
+}
+
+fn parse_style(bytes: &[u8]) -> Result<style::StyleModel> {
+    let model: style::StyleModel = serde_json::from_slice(bytes).context("Reading the style model JSON")?;
+    if !model.is_compatible() {
+        bail!("This style model has an unsupported version or invalid training data.");
+    }
+    Ok(model)
+}
+
+pub fn import_style(path: &Path) -> Result<StyleSummary> {
+    let model = parse_style(&std::fs::read(path)?)?;
+    save_new_style(&model)
+}
+
+fn save_new_style(model: &style::StyleModel) -> Result<StyleSummary> {
+    let base = slug(&model.name);
+    if base.is_empty() { bail!("Give the style a name."); }
+    let directory = styles_dir();
+    std::fs::create_dir_all(&directory)?;
+    let temporary = directory.join(format!(".{}.tmp", new_job_id()?));
+    std::fs::write(&temporary, serde_json::to_vec(model)?)?;
+    let result = (1..).find_map(|index| {
+        let id = if index == 1 { base.clone() } else { format!("{base}-{index}") };
+        match std::fs::hard_link(&temporary, directory.join(format!("{id}.json"))) {
+            Ok(()) => Some(Ok(summarize(&id, model))),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(error) => Some(Err(error.into())),
+        }
+    }).unwrap_or_else(|| Err(anyhow!("Could not find a free model name.")));
+    let _ = std::fs::remove_file(temporary);
+    result
 }
 
 pub fn delete_style(id: &str) -> Result<()> {
@@ -157,45 +190,54 @@ pub fn train_style(catalog_path: &Path, name: &str, progress: &(dyn Fn(Progress)
         .collect();
     if photos.len() < 20 {
         bail!(
-            "Found {} edited photos with their original files. Retoucan needs at least 20 (a few hundred is better). \
+            "Found {} edited photos with their original files. Lumora needs at least 20 (a few hundred is better). \
              If the photos live on an external drive, plug it in first.",
             photos.len()
         );
     }
     photos.sort_by(|a, b| a.capture_time.cmp(&b.capture_time));
     let total = photos.len();
+    let workers = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
     let done = AtomicUsize::new(0);
     progress(Progress { stage: "Looking at your photos".into(), done: 0, total });
-    let samples: Vec<style::Sample> = photos
+    let samples: Vec<style::Sample> = workers.install(|| photos
         .par_iter()
         .filter_map(|p| {
-            let r = raw::load(&p.path, 256).ok().map(|l| style::Sample {
-                features: features::extract(&l.image, &l.info),
-                settings: p.settings.clone(),
-            });
+            let r = match raw::load(&p.path, 256) {
+                Ok(l) => Some(style::Sample {
+                    features: features::extract(&l.image, &l.info),
+                    settings: p.settings.clone(),
+                }),
+                Err(error) => {
+                    eprintln!("lumora: skipped training photo {}: {error:#}", p.path.display());
+                    None
+                }
+            };
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
             if n % 10 == 0 || n == total {
                 progress(Progress { stage: "Looking at your photos".into(), done: n, total });
             }
             r
         })
-        .collect();
+        .collect());
+    if samples.len() < 20 {
+        bail!("Only {} of {total} photos could be read. At least 20 readable edited photos are required.", samples.len());
+    }
     progress(Progress { stage: "Learning your style".into(), done: total, total });
     let mut model = style::train(name, &samples);
+    if model.photo_count < 20 {
+        bail!("Fewer than 20 photos have usable image features.");
+    }
     model.source_catalog = catalog_path.to_string_lossy().into();
     model.created = now_iso();
-    std::fs::create_dir_all(styles_dir())?;
-    let id = slug(name);
-    if id.is_empty() {
-        bail!("Give the style a name");
-    }
-    std::fs::write(styles_dir().join(format!("{id}.json")), serde_json::to_vec(&model)?)?;
+    if !model.is_compatible() { bail!("The training data produced an invalid model."); }
+    let saved = save_new_style(&model)?;
     let mut cfg = load_config();
     if cfg.style.is_none() {
-        cfg.style = Some(id.clone());
+        cfg.style = Some(saved.id.clone());
         save_config(&cfg)?;
     }
-    Ok(summarize(&id, &model))
+    Ok(saved)
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +251,7 @@ pub struct LookSummary {
     pub kind: String,
     pub path: PathBuf,
     pub has_table: bool,
-    /// One of the starter looks Retoucan installs, rather than a preset
+    /// One of the starter looks Lumora installs, rather than a preset
     /// found in the photographer's own Lightroom presets.
     pub builtin: bool,
 }
@@ -217,9 +259,9 @@ pub struct LookSummary {
 pub fn list_looks() -> Vec<LookSummary> {
     presets::list()
         .into_iter()
-        .filter(|p| p.group != "Retoucan")
+        .filter(|p| p.group != "Lumora")
         .map(|p| LookSummary {
-            builtin: p.path.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "Retoucan Looks"),
+            builtin: p.path.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "Lumora Looks"),
             uuid: p.uuid,
             name: p.name.trim().to_string(),
             group: p.group.trim().to_string(),
@@ -230,7 +272,7 @@ pub fn list_looks() -> Vec<LookSummary> {
         .collect()
 }
 
-/// The folder Retoucan scans for looks: Lightroom's own presets folder.
+/// The folder Lumora scans for looks: Lightroom's own presets folder.
 pub fn presets_folder() -> Option<PathBuf> {
     presets::settings_dir()
 }
@@ -306,7 +348,11 @@ pub fn predict(paths: &[PathBuf], r: &Resolved) -> Vec<PhotoEdit> {
                 };
                 PhotoEdit { path: p.clone(), settings, correction, error: None }
             }
-            Err(e) => PhotoEdit { path: p.clone(), settings: Map::new(), correction: Map::new(), error: Some(e.to_string()) },
+            Err(e) => {
+                eprintln!("lumora: skipped photo {}: {e:#}", p.display());
+                PhotoEdit { path: p.clone(), settings: Map::new(), correction: Map::new(), error: Some(e.to_string()) }
+            }
+
         })
         .collect()
 }
@@ -317,6 +363,8 @@ pub struct JobStatus {
     pub state: String, // "waiting" | "done" | "missing"
     pub applied: Option<usize>,
     pub skipped: Option<usize>,
+    pub failed: Option<usize>,
+    pub applied_paths: Option<Vec<String>>,
     pub message: Option<String>,
     /// While Lightroom works on the job: "Applying edits" or "Detecting masks".
     #[serde(default)]
@@ -330,9 +378,14 @@ pub struct JobStatus {
 /// Queue edits for Lightroom. The plugin's watcher applies them within a
 /// second or two while Lightroom is open; otherwise they wait.
 pub fn queue_job(edits: &[PhotoEdit], r: &Resolved, collection: Option<&str>) -> Result<JobStatus> {
-    let id = format!("{}", SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis());
+    let id = new_job_id()?;
     let mut lua = String::from("return {\n  version = 1,\n");
     lua += &format!("  id = {},\n", lua_str(&id));
+    let rejected = edits.iter().filter(|e| e.error.is_some()).count();
+    lua += &format!("  rejected = {rejected},\n");
+    if let Some(catalog) = lightroom_state().catalog {
+        lua += &format!("  catalog = {},\n", lua_str(&catalog));
+    }
     if let Some(look) = &r.look {
         // Lightroom assigns presets its own UUIDs, so the plugin also needs
         // the group and name to find them.
@@ -349,9 +402,9 @@ pub fn queue_job(edits: &[PhotoEdit], r: &Resolved, collection: Option<&str>) ->
     for id in &r.retouch {
         if let Some(x) = presets::RETOUCH.iter().find(|x| x.id == id) {
             lua += &format!(
-                " {{ uuid = {}, group = [[Retoucan]], name = {} }},",
+                " {{ uuid = {}, group = [[Lumora]], name = {} }},",
                 lua_str(&presets::retouch_uuid(id)),
-                lua_str(&format!("Retoucan - {}", x.label))
+                lua_str(&format!("Lumora - {}", x.label))
             );
         }
     }
@@ -369,27 +422,39 @@ pub fn queue_job(edits: &[PhotoEdit], r: &Resolved, collection: Option<&str>) ->
 }
 
 pub fn job_status(id: &str) -> JobStatus {
-    let done = bridge_dir().join("done").join(format!("{id}.json"));
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return JobStatus { id: id.into(), state: "missing".into(), ..Default::default() };
+    }
+    read_job_status(&bridge_dir(), id)
+}
+
+fn read_job_status(bridge: &Path, id: &str) -> JobStatus {
+    // The plugin renames a job to .running while it works on it.
+    let jobs = bridge.join("jobs");
+    let waiting = jobs.join(format!("{id}.lua")).exists();
+    let running = jobs.join(format!("{id}.running")).exists();
+    let done = bridge.join("done").join(format!("{id}.json"));
     if let Some(v) = std::fs::read(&done).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
         return JobStatus {
             id: id.into(),
-            state: "done".into(),
+            state: if v.get("error").and_then(Value::as_bool) == Some(true) { "failed" }
+                else if v.get("canceled").and_then(Value::as_bool) == Some(true) { "canceled" } else { "done" }.into(),
+            failed: v.get("failed").and_then(Value::as_u64).map(|n| n as usize),
+            applied_paths: v.get("applied_paths").and_then(Value::as_array)
+                .map(|paths| paths.iter().filter_map(|p| p.as_str().map(String::from)).collect()),
             applied: v.get("applied").and_then(Value::as_u64).map(|n| n as usize),
             skipped: v.get("skipped").and_then(Value::as_u64).map(|n| n as usize),
             message: v.get("message").and_then(Value::as_str).map(String::from),
             ..Default::default()
         };
     }
-    // The plugin renames a job to .running while it works on it.
-    let jobs = bridge_dir().join("jobs");
-    let waiting = jobs.join(format!("{id}.lua")).exists() || jobs.join(format!("{id}.running")).exists();
-    let progress = std::fs::read(bridge_dir().join("progress").join(format!("{id}.json")))
+    let progress = std::fs::read(bridge.join("progress").join(format!("{id}.json")))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     let num = |k: &str| progress.as_ref().and_then(|p| p.get(k)).and_then(Value::as_u64).map(|n| n as usize);
     JobStatus {
         id: id.into(),
-        state: if waiting { "waiting" } else { "missing" }.into(),
+        state: if running { "running" } else if waiting { "waiting" } else { "missing" }.into(),
         stage: progress.as_ref().and_then(|p| p.get("stage")).and_then(Value::as_str).map(String::from),
         done: num("done"),
         total: num("total"),
@@ -407,14 +472,14 @@ pub fn edit(paths: &[PathBuf], opts: &EditOptions) -> Result<(JobStatus, Vec<Pho
     Ok((queue_job(&edits, &r, opts.collection.as_deref())?, edits))
 }
 
-/// Queue an action for these photos: "undo" (back to the Before Retoucan
+/// Queue an action for these photos: "undo" (back to the Before Lumora
 /// snapshot), "cleanup" (keep the edits, drop the snapshot) or "check"
 /// (re-run mask detection, drop masks that found nothing).
 pub fn queue_action(action: &str, paths: &[PathBuf]) -> Result<JobStatus> {
     if !matches!(action, "undo" | "cleanup" | "check") {
         bail!("unknown action {action}");
     }
-    let id = format!("{}", SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis());
+    let id = new_job_id()?;
     let mut lua = format!("return {{\n  version = 1,\n  id = {},\n  action = {},\n  photos = {{\n", lua_str(&id), lua_str(action));
     for p in paths {
         lua += &format!("    {},\n", lua_str(&p.to_string_lossy()));
@@ -422,6 +487,12 @@ pub fn queue_action(action: &str, paths: &[PathBuf]) -> Result<JobStatus> {
     lua += "  },\n}\n";
     write_job(&id, &lua)?;
     Ok(JobStatus { id, state: "waiting".into(), ..Default::default() })
+}
+
+fn new_job_id() -> Result<String> {
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    Ok(format!("{now}-{}-{}", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed)))
 }
 
 fn write_job(id: &str, lua: &str) -> Result<()> {
@@ -446,35 +517,49 @@ pub struct LightroomState {
     pub plugin_installed: bool,
 }
 
-/// What the plugin last reported. It refreshes every couple of seconds while
-/// Lightroom is open, so a stale heartbeat means Lightroom is closed.
-pub fn lightroom_state() -> LightroomState {
-    let installed = lightroom_modules_dir().map(|d| d.join("Retoucan.lrplugin/Info.lua").exists()).unwrap_or(false);
-    let p = bridge_dir().join("state.json");
-    let Some(v) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
-        return LightroomState { plugin_installed: installed, ..Default::default() };
-    };
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let ago = v.get("time").and_then(Value::as_f64).map(|t| now.saturating_sub(t as u64));
+const HEARTBEAT_TIMEOUT: u64 = 45;
+const SELECTION_TIMEOUT: u64 = 30;
+
+fn status_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn seconds_since(value: Option<&Value>, now: u64) -> Option<u64> {
+    let time = value?.get("time")?.as_u64()?;
+    (time <= now.saturating_add(5)).then(|| now.saturating_sub(time))
+}
+
+fn read_lightroom_state(bridge: &Path, installed: bool, now: u64) -> LightroomState {
+    let heartbeat = status_json(&bridge.join("heartbeat.json"));
+    let selection = status_json(&bridge.join("state.json"));
+    let ago = seconds_since(heartbeat.as_ref(), now);
+    let connected = ago.is_some_and(|age| age < HEARTBEAT_TIMEOUT);
+    let selection = selection.as_ref().filter(|v| {
+        connected && seconds_since(Some(v), now).is_some_and(|age| age < SELECTION_TIMEOUT)
+    });
     LightroomState {
-        connected: ago.map(|a| a < 15).unwrap_or(false),
-        catalog: v.get("catalog").and_then(Value::as_str).map(String::from),
-        selected: v
-            .get("selected")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+        connected,
+        catalog: selection.and_then(|v| v.get("catalog")?.as_str()).map(String::from),
+        selected: selection.and_then(|v| v.get("selected")?.as_array())
+            .map(|items| items.iter().filter_map(|s| s.as_str().map(String::from)).collect())
             .unwrap_or_default(),
         seconds_ago: ago,
         plugin_installed: installed,
     }
 }
 
+pub fn lightroom_state() -> LightroomState {
+    let installed = lightroom_modules_dir().is_some_and(|d| d.join("Lumora.lrplugin/Info.lua").is_file());
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+    read_lightroom_state(&bridge_dir(), installed, now)
+}
+
 /// Where Lightroom writes the plugin's LrLogger file.
 pub fn plugin_log_path() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
-        dirs::data_local_dir().map(|d| d.join("Adobe/Lightroom/Logs/LrClassicLogs/Retoucan.log"))
+        dirs::data_local_dir().map(|d| d.join("Adobe/Lightroom/Logs/LrClassicLogs/Lumora.log"))
     } else {
-        dirs::home_dir().map(|d| d.join("Library/Logs/Adobe/Lightroom/LrClassicLogs/Retoucan.log"))
+        dirs::home_dir().map(|d| d.join("Library/Logs/Adobe/Lightroom/LrClassicLogs/Lumora.log"))
     }
 }
 
@@ -489,10 +574,10 @@ fn lightroom_running() -> bool {
 }
 
 /// Everything needed to tell why an edit didn't reach Lightroom, for
-/// `retoucan doctor` and bug reports.
+/// `lumora doctor` and bug reports.
 pub fn doctor() -> Value {
     let lr = lightroom_state();
-    let plugin_dir = lightroom_modules_dir().map(|d| d.join("Retoucan.lrplugin"));
+    let plugin_dir = lightroom_modules_dir().map(|d| d.join("Lumora.lrplugin"));
     let outdated: Vec<&str> = match &plugin_dir {
         Some(dir) => PLUGIN_FILES
             .iter()
@@ -551,12 +636,12 @@ pub fn doctor() -> Value {
 }
 
 const PLUGIN_FILES: &[(&str, &str)] = &[
-    ("Info.lua", include_str!("../../lightroom/Retoucan.lrplugin/Info.lua")),
-    ("Bridge.lua", include_str!("../../lightroom/Retoucan.lrplugin/Bridge.lua")),
-    ("Init.lua", include_str!("../../lightroom/Retoucan.lrplugin/Init.lua")),
-    ("Shutdown.lua", include_str!("../../lightroom/Retoucan.lrplugin/Shutdown.lua")),
-    ("EditSelected.lua", include_str!("../../lightroom/Retoucan.lrplugin/EditSelected.lua")),
-    ("ApplyNow.lua", include_str!("../../lightroom/Retoucan.lrplugin/ApplyNow.lua")),
+    ("Info.lua", include_str!("../../lightroom/Lumora.lrplugin/Info.lua")),
+    ("Bridge.lua", include_str!("../../lightroom/Lumora.lrplugin/Bridge.lua")),
+    ("Init.lua", include_str!("../../lightroom/Lumora.lrplugin/Init.lua")),
+    ("Shutdown.lua", include_str!("../../lightroom/Lumora.lrplugin/Shutdown.lua")),
+    ("EditSelected.lua", include_str!("../../lightroom/Lumora.lrplugin/EditSelected.lua")),
+    ("ApplyNow.lua", include_str!("../../lightroom/Lumora.lrplugin/ApplyNow.lua")),
 ];
 
 const STARTER_LOOKS: &[(&str, &str)] = &[
@@ -578,10 +663,10 @@ const STARTER_LOOKS: &[(&str, &str)] = &[
 ];
 
 /// Install (or update) the Lightroom plugin, the retouch presets, and
-/// Retoucan's starter looks.
+/// Lumora's starter looks.
 /// Lightroom picks both up the next time it starts.
 pub fn install_plugin() -> Result<PathBuf> {
-    let dir = lightroom_modules_dir().ok_or_else(|| anyhow!("can't find Lightroom's plugin folder"))?.join("Retoucan.lrplugin");
+    let dir = lightroom_modules_dir().ok_or_else(|| anyhow!("can't find Lightroom's plugin folder"))?.join("Lumora.lrplugin");
     std::fs::create_dir_all(&dir)?;
     for (name, body) in PLUGIN_FILES {
         std::fs::write(dir.join(name), body)?;
@@ -598,7 +683,7 @@ pub fn install_plugin() -> Result<PathBuf> {
         ),
     )?;
     write_retouch_presets(None)?;
-    let looks = presets::settings_dir().ok_or_else(|| anyhow!("no presets folder"))?.join("Retoucan Looks");
+    let looks = presets::settings_dir().ok_or_else(|| anyhow!("no presets folder"))?.join("Lumora Looks");
     std::fs::create_dir_all(&looks)?;
     for (name, body) in STARTER_LOOKS {
         std::fs::write(looks.join(name), body)?;
@@ -664,4 +749,44 @@ fn now_iso() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_and_selection_expire_independently() {
+        let folder = std::env::temp_dir().join(format!("lumora-test-{}", new_job_id().unwrap()));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("heartbeat.json"), br#"{"time":100}"#).unwrap();
+        std::fs::write(folder.join("state.json"), br#"{"time":80,"catalog":"test.lrcat","selected":["test.nef"]}"#).unwrap();
+        let recent = read_lightroom_state(&folder, true, 105);
+        let stale_selection = read_lightroom_state(&folder, true, 115);
+        let stale_heartbeat = read_lightroom_state(&folder, true, 145);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(recent.connected);
+        assert_eq!(recent.selected, ["test.nef"]);
+        assert!(stale_selection.connected && stale_selection.selected.is_empty());
+        assert!(!stale_heartbeat.connected);
+    }
+
+    #[test]
+    fn only_a_receipt_confirms_a_running_job() {
+        let folder = std::env::temp_dir().join(format!("lumora-test-{}", new_job_id().unwrap()));
+        std::fs::create_dir_all(folder.join("jobs")).unwrap();
+        std::fs::create_dir(folder.join("done")).unwrap();
+        std::fs::write(folder.join("jobs/123.running"), "").unwrap();
+        let running = read_job_status(&folder, "123");
+        std::fs::write(folder.join("done/123.json"), br#"{"applied":1,"failed":1,"applied_paths":["test.nef"]}"#).unwrap();
+        let confirmed = read_job_status(&folder, "123");
+        std::fs::write(folder.join("done/123.json"), br#"{"error":true}"#).unwrap();
+        let failed = read_job_status(&folder, "123");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(running.state, "running");
+        assert_eq!(confirmed.state, "done");
+        assert_eq!(confirmed.applied, Some(1));
+        assert_eq!(confirmed.failed, Some(1));
+        assert_eq!(failed.state, "failed");
+    }
 }

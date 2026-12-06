@@ -1,5 +1,5 @@
-//! MCP server over stdio (`retoucan mcp`), so Claude and other AI tools can
-//! drive Retoucan: train styles, pick looks, and edit photos in Lightroom.
+//! MCP server over stdio (`lumora mcp`), so Claude and other AI tools can
+//! drive Lumora: train styles, pick looks, and edit photos in Lightroom.
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -35,10 +35,10 @@ fn handle(method: &str, params: &Value) -> Result<Value> {
         "initialize" => Ok(json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "retoucan", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Retoucan gives Lightroom Classic photos a first-pass edit in the photographer's own style. \
+            "serverInfo": { "name": "lumora", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "Lumora gives Lightroom Classic photos a first-pass edit in the photographer's own style. \
 Typical flow: `status` (is Lightroom connected, what's selected), then `edit_photos` with no paths to edit the current \
-Lightroom selection. Edits are applied inside Lightroom by the Retoucan plugin and stay fully editable there. \
+Lightroom selection. Edits are applied inside Lightroom by the Lumora plugin and stay fully editable there. \
 Use `list_looks` + `set_defaults` to change the look, and `train_style` to learn a style from an edited catalog."
         })),
         "ping" => Ok(json!({})),
@@ -66,9 +66,9 @@ fn tools() -> Value {
                      "description": "AI-mask retouches to add. Omit for the defaults." }
     });
     json!([
-        { "name": "status", "description": "Lightroom connection, current selection, and Retoucan's default style, look and retouches.",
+        { "name": "status", "description": "Lightroom connection, current selection, and Lumora's default style, look and retouches.",
           "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "list_styles", "description": "Styles Retoucan has learned, with how accurately each predicts the photographer's sliders.",
+        { "name": "list_styles", "description": "Styles Lumora has learned, with how accurately each predicts the photographer's sliders.",
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "train_style", "description": "Learn a new style from an edited Lightroom Classic catalog (.lrcat). Read-only on the catalog; takes about a minute per 1,000 photos.",
           "inputSchema": { "type": "object", "required": ["catalog_path", "name"], "properties": {
@@ -80,13 +80,13 @@ fn tools() -> Value {
               "style": { "type": "string" }, "look_uuid": { "type": "string", "description": "UUID or \"none\"" },
               "look_amount": { "type": "number" },
               "retouch": { "type": "array", "items": { "type": "string" } } } } },
-        { "name": "predict", "description": "Show the slider values Retoucan would set for photos, without changing anything.",
+        { "name": "predict", "description": "Show the slider values Lumora would set for photos, without changing anything.",
           "inputSchema": { "type": "object", "properties": edit_props } },
         { "name": "edit_photos", "description": "Edit photos in Lightroom: per-photo exposure/white balance/tone in the chosen style, plus the look and retouches. Applied by the Lightroom plugin within seconds; everything stays editable.",
           "inputSchema": { "type": "object", "properties": edit_props } },
         { "name": "job_status", "description": "Whether Lightroom has applied an edit job yet.",
           "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } } },
-        { "name": "install_lightroom_plugin", "description": "Install or update the Retoucan Lightroom plugin and retouch presets. Lightroom must be restarted afterwards.",
+        { "name": "install_lightroom_plugin", "description": "Install or update the Lumora Lightroom plugin and retouch presets. Lightroom must be restarted afterwards.",
           "inputSchema": { "type": "object", "properties": {} } }
     ])
 }
@@ -131,7 +131,7 @@ fn target_paths(a: &Value) -> Result<Vec<PathBuf>> {
     let lr = engine::lightroom_state();
     if !lr.connected {
         return Err(anyhow!(
-            "No paths given and Lightroom isn't connected. Open Lightroom Classic (with the Retoucan plugin installed) or pass paths."
+            "No paths given and Lightroom isn't connected. Open Lightroom Classic (with the Lumora plugin installed) or pass paths."
         ));
     }
     if lr.selected.is_empty() {
@@ -213,12 +213,12 @@ fn call(name: &str, a: &Value) -> Result<Value> {
             }
             let failed: Vec<_> = edits.iter().filter(|e| e.error.is_some()).map(|e| json!({"path": e.path, "error": e.error})).collect();
             Ok(json!({ "job": status, "photos_sent": edits.len() - failed.len(), "unreadable": failed,
-                       "note": if status.state == "waiting" { "Queued. Lightroom applies it as soon as it's open with the Retoucan plugin." } else { "" } }))
+                       "note": if status.state == "waiting" { "Queued. Lightroom applies it as soon as it's open with the Lumora plugin." } else { "" } }))
         }
         "job_status" => Ok(serde_json::to_value(engine::job_status(opt_str(a, "id").unwrap_or("")))?),
         "install_lightroom_plugin" => {
             let dir = engine::install_plugin()?;
-            Ok(json!({ "installed_to": dir, "next": "Restart Lightroom Classic to load the plugin and the Retoucan retouch presets." }))
+            Ok(json!({ "installed_to": dir, "next": "Restart Lightroom Classic to load the plugin and the Lumora retouch presets." }))
         }
         _ => Err(anyhow!("unknown tool {name}")),
     }

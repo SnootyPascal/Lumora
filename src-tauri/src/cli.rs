@@ -1,4 +1,4 @@
-//! Command-line mode of the Retoucan app. The Lightroom plugin and MCP
+//! Command-line mode of the Lumora app. The Lightroom plugin and MCP
 //! clients launch the same binary with a subcommand.
 
 use anyhow::{bail, Result};
@@ -33,7 +33,7 @@ fn dispatch(cmd: &str, rest: &[String]) -> Result<()> {
         "edit" => {
             let paths: Vec<PathBuf> = rest.iter().map(PathBuf::from).collect();
             if paths.is_empty() {
-                bail!("usage: retoucan edit <photo>...");
+                bail!("usage: lumora edit <photo>...");
             }
             let (job, edits) = engine::edit(&paths, &EditOptions::default())?;
             for e in edits {
@@ -44,7 +44,7 @@ fn dispatch(cmd: &str, rest: &[String]) -> Result<()> {
         }
         "train" => {
             let (Some(cat), Some(name)) = (rest.first(), rest.get(1)) else {
-                bail!("usage: retoucan train <catalog.lrcat> <style name>");
+                bail!("usage: lumora train <catalog.lrcat> <style name>");
             };
             let s = engine::train_style(Path::new(cat), name, &|p| eprint!("\r{} {}/{}   ", p.stage, p.done, p.total))?;
             eprintln!();
@@ -68,7 +68,7 @@ fn dispatch(cmd: &str, rest: &[String]) -> Result<()> {
         "undo" | "cleanup" | "check" => {
             let paths: Vec<PathBuf> = rest.iter().map(PathBuf::from).collect();
             if paths.is_empty() {
-                bail!("usage: retoucan {cmd} <photo>...");
+                bail!("usage: lumora {cmd} <photo>...");
             }
             println!("queued job {}", engine::queue_action(cmd, &paths)?.id);
             Ok(())

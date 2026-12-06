@@ -75,8 +75,9 @@
 		<div class="brand">
 			<Logo size={36} />
 			<div>
-				<h1>Retoucan</h1>
-				<p class="muted small">Your style, first pass</p>
+				<h1>Lumora</h1>
+				<p class="muted small">Local AI Photography Studio</p>
+				<p class="muted small">Your style. Your photos. Your machine.</p>
 			</div>
 		</div>
 		<nav>
@@ -102,7 +103,7 @@
 					Lightroom
 				</span>
 				<small>
-					{lr.connected ? 'Connected' : lr.plugin_installed ? 'Closed' : 'Plugin not installed'}
+					{lr.connected ? 'Connected' : lr.plugin_installed ? 'Waiting for plug-in' : 'Plugin not installed'}
 				</small>
 			</button>
 		</div>

@@ -25,7 +25,7 @@
 	<header>
 		<h2>Retouch</h2>
 		<p class="muted">
-			Lightroom finds faces, teeth, eyes, skies and subjects with its own AI masks. Retoucan adds the masks; you can tweak
+			Lightroom finds faces, teeth, eyes, skies and subjects with its own AI masks. Lumora adds the masks; you can tweak
 			or delete any of them in Lightroom's Masking panel.
 		</p>
 	</header>

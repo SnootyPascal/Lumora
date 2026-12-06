@@ -1,10 +1,10 @@
 //! Developer CLI for exercising the core without the UI.
-//!   retoucan-cli inspect <catalog.lrcat>
-//!   retoucan-cli train <catalog.lrcat> <model.json>
+//!   lumora-cli inspect <catalog.lrcat>
+//!   lumora-cli train <catalog.lrcat> <model.json>
 
 use anyhow::{bail, Result};
 use rayon::prelude::*;
-use retoucan_lib::{catalog, features, raw, style};
+use lumora_lib::{catalog, features, raw, style};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     match args.get(1).map(String::as_str) {
         Some("inspect") => inspect(Path::new(&args[2])),
         Some("train") => train(Path::new(&args[2]), Path::new(&args[3])),
-        _ => bail!("usage: retoucan-cli inspect|train <catalog.lrcat> [model.json]"),
+        _ => bail!("usage: lumora-cli inspect|train <catalog.lrcat> [model.json]"),
     }
 }
 

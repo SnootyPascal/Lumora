@@ -30,7 +30,7 @@
 		shortcut?: ShortcutResult | null;
 	} = $props();
 
-	const TEST_COLLECTION = 'Retoucan test batch';
+	const TEST_COLLECTION = 'Lumora test batch';
 	const RETOUCH_LABELS: Record<string, string> = {
 		subject: 'Brighten subject',
 		background: 'Darken background',
@@ -59,7 +59,7 @@
 	let setup = $derived([
 		{ done: styles.length > 0, label: 'Learn your style from an edited catalog', tab: 'styles' as Tab },
 		{ done: lr.plugin_installed, label: 'Install the Lightroom plugin', tab: 'connect' as Tab },
-		{ done: lr.connected, label: 'Open Lightroom Classic', tab: 'connect' as Tab }
+		{ done: lr.connected, label: 'Connect the Lightroom plug-in', tab: 'connect' as Tab }
 	]);
 
 	// The flow: try the samples, then edit the rest, then keep or undo.
@@ -105,7 +105,7 @@
 	async function follow(start: Promise<JobStatus>): Promise<JobStatus> {
 		stageStart = null;
 		job = await start;
-		while (alive && job.state === 'waiting') {
+		while (alive && (job.state === 'waiting' || job.state === 'running')) {
 			await new Promise((r) => setTimeout(r, 1500));
 			job = await api.jobStatus(job.id);
 			// (Cast: TS narrows stageStart to null after the reset above.)
@@ -116,15 +116,23 @@
 		return job;
 	}
 
-	async function run(during: Phase, after: Phase, start: () => Promise<JobStatus>, onDone?: () => void) {
+	async function run(during: Phase, after: Phase, start: () => Promise<JobStatus>, onDone?: (result: JobStatus) => void) {
 		error = null;
 		notice = null;
 		const before = phase;
 		phase = during;
 		try {
-			await follow(start());
-			onDone?.();
-			phase = after;
+			const result = await follow(start());
+			if (!alive) return;
+			if (result.state === 'missing' || result.state === 'failed') {
+				throw new Error(result.message || 'Lightroom did not confirm this job. Check the plug-in connection.');
+			}
+			onDone?.(result);
+			if (result.state === 'canceled' || result.failed || result.skipped) {
+				notice = result.message || `${result.applied ?? 0} applied, ${result.failed ?? 0} failed, ${result.skipped ?? 0} skipped.`;
+			}
+			const editing = during === 'testing' || during === 'editing';
+			phase = !result.applied && (editing || result.state === 'canceled') ? before : after;
 		} catch (e) {
 			error = String(e);
 			phase = before;
@@ -132,27 +140,27 @@
 	}
 
 	const tryTest = () =>
-		run('testing', 'tested', () => api.editPhotos(samples, TEST_COLLECTION), () => {
-			tested = [...samples];
-			edited = [...samples];
+		run('testing', 'tested', () => api.editPhotos(samples, TEST_COLLECTION), (result) => {
+			tested = result.applied_paths ?? [];
+			edited = tested;
 		});
 	const editRest = () =>
-		run('editing', 'edited', () => api.editPhotos(rest), () => {
-			edited = [...new Set([...edited, ...rest])];
+		run('editing', 'edited', () => api.editPhotos(rest), (result) => {
+			edited = [...new Set([...edited, ...(result.applied_paths ?? [])])];
 		});
 	const editAll = () =>
-		run('editing', 'edited', () => (chosen.length ? api.editPhotos(targets) : api.editSelection()), () => {
-			edited = [...targets];
+		run('editing', 'edited', () => (chosen.length ? api.editPhotos(targets) : api.editSelection()), (result) => {
+			edited = result.applied_paths ?? [];
 		});
 	const undoTest = () =>
 		run('undoing', 'ready', () => api.photoAction('undo', tested), () => {
 			edited = edited.filter((p) => !tested.includes(p));
 			tested = [];
-			notice = 'The samples are back to how they were before Retoucan.';
+			notice = 'The samples are back to how they were before Lumora.';
 		});
 	const undoAll = () =>
 		run('undoing', 'ready', () => api.photoAction('undo', edited), () => {
-			notice = `${edited.length} photos are back to how they were before Retoucan.`;
+			notice = `${edited.length} photos are back to how they were before Lumora.`;
 			edited = [];
 			tested = [];
 		});
@@ -161,22 +169,21 @@
 	const keep = () =>
 		run('cleaning', 'finished', () => api.photoAction('cleanup', edited));
 
-	// A job started by the global shortcut (⌃⌥⌘E / Ctrl+Alt+Shift+E) edits
+	// A job started by the global shortcut (⌃⌥⇧⌘E / Ctrl+Alt+Shift+L) edits
 	// Lightroom's selection directly; follow it like Edit all.
 	$effect(() => {
 		const r = shortcut;
 		if (!r) return;
 		// Only the shortcut event should trigger this, not the phase changes run() makes.
 		untrack(() => {
-			const paths = [...lr.selected];
-			run('editing', 'edited', () => (r.Ok ? Promise.resolve(r.Ok) : Promise.reject(r.Err)), () => {
-				edited = paths;
+			run('editing', 'edited', () => (r.Ok ? Promise.resolve(r.Ok) : Promise.reject(r.Err)), (result) => {
+				edited = result.applied_paths ?? [];
 			});
 		});
 	});
 
 	let plural = (n: number) => `${n} photo${n === 1 ? '' : 's'}`;
-	let blocked = $derived(!lr.connected ? 'Open Lightroom Classic to edit.' : !style ? 'Learn a style first.' : null);
+	let blocked = $derived(!lr.connected ? 'Waiting for the Lightroom plug-in. Check the Connect tab.' : !style ? 'Learn a style first.' : null);
 </script>
 
 <div class="page">
@@ -234,13 +241,9 @@
 			</button>
 
 			<div class="actions">
-				{#if blocked}
-					<p class="muted small center">{blocked}</p>
-				{:else if !targets.length}
-					<button class="btn primary big" onclick={() => go('photos')}>Choose photos</button>
-				{:else if busy && job}
+				{#if busy && job}
 					<div class="job">
-						{#if job.state === 'waiting' && job.stage && job.total}
+						{#if job.state === 'running' && job.stage && job.total}
 							<div class="prog-head">
 								<span>{job.stage}</span>
 								<span class="muted">{job.done} of {job.total}{eta != null ? ` · about ${eta} min left` : ''}</span>
@@ -249,12 +252,16 @@
 							<div class="muted small">You can keep working in Lightroom while this runs.</div>
 						{:else}
 							<div class="muted">
-								{lr.connected ? 'Handing the photos to Lightroom…' : 'Queued. Lightroom applies it when you open it.'}
+								{job.state === 'running' ? 'Lightroom has received the job. Waiting for progress…' : 'Job saved locally. Waiting for the Lightroom plug-in.'}
 							</div>
 						{/if}
 					</div>
 				{:else if busy}
 					<div class="job muted">Getting the edits ready…</div>
+				{:else if blocked}
+					<p class="muted small center">{blocked}</p>
+				{:else if !targets.length}
+					<button class="btn primary big" onclick={() => go('photos')}>Choose photos</button>
 				{:else if phase === 'ready'}
 					{#if targets.length > samples.length}
 						<button class="btn primary big" onclick={tryTest}>Try on {plural(samples.length)} first</button>
@@ -281,7 +288,7 @@
 						<strong>Done. {plural(edited.length)} edited.</strong>
 						{#if job?.message}<div class="muted small">{job.message}</div>{/if}
 						<div class="muted small">
-							Each photo has a “Before Retoucan” snapshot, so you can undo. When you're happy, keep the edits and clean
+							Each photo has a “Before Lumora” snapshot, so you can undo. When you're happy, keep the edits and clean
 							the snapshots up.
 						</div>
 					</div>

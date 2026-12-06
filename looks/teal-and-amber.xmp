@@ -1,9 +1,9 @@
-<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Retoucan">
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Lumora">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
    crs:PresetType="Normal"
-   crs:UUID="F2B1E56B4D93C0BC97A8CBF6F33B5B03"
+   crs:UUID="922E74E53B74E38BE1A1FDEC7EA08322"
    crs:SupportsAmount2="True"
    crs:SupportsAmount="True"
    crs:SupportsColor="True"
@@ -14,7 +14,7 @@
    crs:SupportsOutputReferred="True"
    crs:RequiresRGBTables="False"
    crs:CameraModelRestriction=""
-   crs:Copyright="Retoucan (MIT)"
+   crs:Copyright="Joe Malott and Lumora contributors (MIT)"
    crs:ContactInfo="https://github.com/joemalott/retoucan"
    crs:Version="15.0"
    crs:ProcessVersion="11.0"
@@ -33,22 +33,22 @@
    crs:HasSettings="True">
    <crs:Name>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Teal & Amber</rdf:li>
+     <rdf:li xml:lang="x-default">Teal &amp; Amber</rdf:li>
     </rdf:Alt>
    </crs:Name>
    <crs:ShortName>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Teal & Amber</rdf:li>
+     <rdf:li xml:lang="x-default">Teal &amp; Amber</rdf:li>
     </rdf:Alt>
    </crs:ShortName>
    <crs:SortName>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Retoucan Look 05</rdf:li>
+     <rdf:li xml:lang="x-default">Lumora Look 05</rdf:li>
     </rdf:Alt>
    </crs:SortName>
    <crs:Group>
     <rdf:Alt>
-     <rdf:li xml:lang="x-default">Retoucan Looks</rdf:li>
+     <rdf:li xml:lang="x-default">Lumora Looks</rdf:li>
     </rdf:Alt>
    </crs:Group>
   </rdf:Description>

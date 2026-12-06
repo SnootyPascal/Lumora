@@ -136,7 +136,7 @@
 			<h3>{picked ? picked.name : 'No look'}</h3>
 			{#if picked}
 				<p class="muted small source">
-					{picked.builtin ? 'Built into Retoucan' : `From your Lightroom presets · ${picked.group || 'Other'}`}
+					{picked.builtin ? 'Built into Lumora' : `From your Lightroom presets · ${picked.group || 'Other'}`}
 				</p>
 			{/if}
 			{#if picked?.has_table}
@@ -160,7 +160,7 @@
 		<div class="list">
 			<button class="look" class:on={!picked} onclick={() => pick(null)}>No look</button>
 			{#if builtin.length}
-				<div class="section">Built into Retoucan</div>
+				<div class="section">Built into Lumora</div>
 				{#each builtin as l}
 					<button class="look" class:on={picked?.uuid === l.uuid} onclick={() => pick(l)}>
 						<span>{l.name}</span>
@@ -182,7 +182,7 @@
 			{/if}
 			{#if !looks.length}
 				<p class="muted small pad">
-					No presets found. Install the Lightroom plugin (Connect tab) to add Retoucan's starter looks.
+					No presets found. Install the Lightroom plugin (Connect tab) to add Lumora's starter looks.
 				</p>
 			{/if}
 		</div>
@@ -190,13 +190,13 @@
 		<details class="about">
 			<summary>Where do these looks come from?</summary>
 			<p>
-				Retoucan doesn't take uploads. It scans the presets and profiles Lightroom Classic already has installed{ownCount
+				Lumora doesn't take uploads. It scans the presets and profiles Lightroom Classic already has installed{ownCount
 					? ` (${ownCount} found)`
-					: ''}, plus the fifteen looks built into Retoucan.
+					: ''}, plus the fifteen looks built into Lumora.
 			</p>
 			<p>
 				To add your own, import them in Lightroom: Develop module, Presets panel, <b>+</b>, Import Presets. Then
-				reopen this tab. A LUT (.cube file) has to be made into a Lightroom profile or preset first; Retoucan can't
+				reopen this tab. A LUT (.cube file) has to be made into a Lightroom profile or preset first; Lumora can't
 				read a bare .cube file.
 			</p>
 			{#if folder}<p class="path">{folder}</p>{/if}
